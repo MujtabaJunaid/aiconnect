@@ -130,3 +130,56 @@ test('a failed request is a missing document, and a stopped discovery rejects', 
   };
   await assert.rejects(discoverMcpServer({ origin: 'https://example.com', fetch: aborting, signal: controller.signal }));
 });
+
+// An answer whose body runs to 200 chunks of 64 KB, about 13 MB, with whether its reader cancelled it and how many
+// chunks it gave. Without a limit on reading, the whole body is read before the size is checked.
+function hugeAnswer() {
+  const state = { cancelled: false, chunks: 0 };
+  const chunk = new TextEncoder().encode(' '.repeat(64 * 1024));
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      state.chunks += 1;
+      controller.enqueue(chunk);
+      if (state.chunks === 200) {
+        controller.close();
+      }
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  }, { highWaterMark: 0 });
+  return { body, state };
+}
+
+test('a card past the limit is dropped as it comes, and the rest of its body is cancelled', async () => {
+  const { body, state } = hugeAnswer();
+  const fetch = async () => new Response(body, { status: 200 });
+  const server = await discoverMcpServer({ origin: 'https://example.com', links: ['https://example.com/card.json'], fetch });
+  assert.equal(server, null);
+  assert.equal(state.cancelled, true);
+  assert.ok(state.chunks <= 5, `read ${state.chunks} chunks of 64 KB for a limit of 256,000 characters`);
+});
+
+test('a card whose declared length is over the limit is not read at all', async () => {
+  const { body, state } = hugeAnswer();
+  const fetch = async () => new Response(body, { status: 200, headers: { 'Content-Length': '50000000' } });
+  const server = await discoverMcpServer({ origin: 'https://example.com', links: ['https://example.com/card.json'], fetch });
+  assert.equal(server, null);
+  assert.equal(state.chunks, 0);
+});
+
+test('a card sent in many small chunks reads whole', async () => {
+  const text = JSON.stringify(card([streamable('https://example.com/mcp')]));
+  const bytes = new TextEncoder().encode(text);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let at = 0; at < bytes.length; at += 7) {
+        controller.enqueue(bytes.slice(at, at + 7));
+      }
+      controller.close();
+    },
+  });
+  const fetch = async () => new Response(body, { status: 200 });
+  const server = await discoverMcpServer({ origin: 'https://example.com', links: ['https://example.com/card.json'], fetch });
+  assert.equal(server?.endpoint, 'https://example.com/mcp');
+});

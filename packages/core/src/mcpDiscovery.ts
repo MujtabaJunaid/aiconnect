@@ -21,8 +21,12 @@ export const AI_CATALOG_PATH = '/.well-known/ai-catalog.json';
 export const SERVER_CARD_TYPE = 'application/mcp-server-card+json';
 export const AI_CATALOG_TYPE = 'application/ai-catalog+json';
 
-// The most characters a card or a catalog may hold. A larger document is not read.
+// The most characters a card or a catalog may hold. A larger document is not read: its body is read as it comes
+// and dropped once it passes the limit, so a large or endless answer costs no more than the limit.
 const MAX_DOCUMENT_CHARACTERS = 256_000;
+
+// The most bytes a document of that many characters can take in UTF-8, where a character takes up to 4.
+const MAX_DOCUMENT_BYTES = MAX_DOCUMENT_CHARACTERS * 4;
 
 // The most cards one catalog has read, so a catalog with many entries costs a bounded number of requests.
 const MAX_CATALOG_CARDS = 8;
@@ -117,6 +121,34 @@ export function cardEntriesOf(catalog: unknown): CatalogCardEntry[] {
 
 // The JSON document at `url`, or null when it cannot be read: a failed request, a status other than 200, a
 // document too large or not JSON. A stopped discovery rejects.
+// The text of an answer, or null when it holds more than MAX_DOCUMENT_CHARACTERS. An answer whose declared length
+// is already too large is not read at all, and one that grows past the limit is cancelled there.
+async function textWithin(response: Response): Promise<string | null> {
+  if (Number(response.headers.get('content-length')) > MAX_DOCUMENT_BYTES) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    return text.length > MAX_DOCUMENT_CHARACTERS ? null : text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      text += decoder.decode();
+      return text.length > MAX_DOCUMENT_CHARACTERS ? null : text;
+    }
+    text += decoder.decode(value, { stream: true });
+    if (text.length > MAX_DOCUMENT_CHARACTERS) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+  }
+}
+
 async function readDocument(url: string, accept: string, { fetch, signal }: McpDiscoveryOptions): Promise<unknown> {
   const send = fetch ?? globalThis.fetch.bind(globalThis);
   let text: string;
@@ -125,14 +157,15 @@ async function readDocument(url: string, accept: string, { fetch, signal }: McpD
     if (response.status !== 200) {
       return null;
     }
-    text = await response.text();
+    const body = await textWithin(response);
+    if (body === null) {
+      return null;
+    }
+    text = body;
   } catch (error) {
     if (signal?.aborted) {
       throw error;
     }
-    return null;
-  }
-  if (text.length > MAX_DOCUMENT_CHARACTERS) {
     return null;
   }
   try {
