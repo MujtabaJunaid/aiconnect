@@ -9,10 +9,11 @@
 //
 // A card (https://github.com/modelcontextprotocol/experimental-ext-server-card) names the server and lists its
 // remote endpoints. The first endpoint of type `streamable-http` the client can open without asking anyone for
-// anything is used: a full address with no `{variable}` to fill and no header the card requires. An endpoint
-// on https serves every page, and one on http serves a page that is itself on http, as a site in development
-// is. A card's fields are the site's own word, read only to offer the server and to reach it: the tools and
-// what they do come from the server itself once connected.
+// anything is used: a full address with no `{variable}` to fill and no header the card requires without giving
+// its value. A header the card does give is part of the endpoint and is returned with it, since the server may
+// refuse a request without it. An endpoint on https serves every page, and one on http serves a page that is
+// itself on http, as a site in development is. A card's fields are the site's own word, read only to offer the
+// server and to reach it: the tools and what they do come from the server itself once connected.
 
 import type { McpFetch } from './mcpToolSource.ts';
 
@@ -31,6 +32,8 @@ const MAX_CATALOG_CARDS = 8;
 export interface DiscoveredMcpServer {
   // The address of its Streamable HTTP endpoint.
   endpoint: string;
+  // The headers the card sets on that endpoint, by name, which each request to it carries.
+  headers?: Record<string, string>;
   // The card's `name`, such as `example.com/bookings`.
   name: string;
   title?: string;
@@ -62,24 +65,41 @@ const isRecord = (value: unknown): value is Record<string, unknown> => (
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
-// Whether a remote's header must be given by someone before the server answers.
-function requiresHeader(header: unknown): boolean {
-  return isRecord(header) && header.isRequired === true && !isText(header.value);
+// The value a card sets for a header, ready to send: a value with a `{variable}` still needs someone to fill it.
+function presetValue(header: Record<string, unknown>): string | null {
+  return isText(header.value) && !header.value.includes('{') ? header.value : null;
 }
 
-// The address of a remote the client opens as it is: Streamable HTTP, a full address on a scheme the page may
-// reach, with nothing to fill in.
-function usableEndpoint(remote: unknown, pageScheme: string): string | null {
+// The headers a card sets on a remote, by name, or null when one it requires has no value the client can send.
+function presetHeaders(remote: Record<string, unknown>): Record<string, string> | null {
+  const headers: Record<string, string> = {};
+  for (const header of Array.isArray(remote.headers) ? remote.headers : []) {
+    if (!isRecord(header)) {
+      continue;
+    }
+    const value = presetValue(header);
+    if (value !== null && isText(header.name)) {
+      headers[header.name.trim()] = value;
+    } else if (header.isRequired === true) {
+      return null;
+    }
+  }
+  return headers;
+}
+
+// A remote the client opens as it is: Streamable HTTP, a full address on a scheme the page may reach, with
+// nothing to fill in, and the headers the card sets on it.
+function usableEndpoint(remote: unknown, pageScheme: string): Pick<ServerOfCard, 'endpoint' | 'headers'> | null {
   if (!isRecord(remote) || remote.type !== 'streamable-http' || !isText(remote.url) || remote.url.includes('{')) {
     return null;
   }
-  const headers = Array.isArray(remote.headers) ? remote.headers : [];
-  if (headers.some(requiresHeader)) {
-    return null;
-  }
+  const headers = presetHeaders(remote);
   const url = URL.parse(remote.url);
   const schemes = pageScheme === 'http:' ? ['https:', 'http:'] : ['https:'];
-  return url && schemes.includes(url.protocol) ? url.href : null;
+  if (!headers || !url || !schemes.includes(url.protocol)) {
+    return null;
+  }
+  return Object.keys(headers).length > 0 ? { endpoint: url.href, headers } : { endpoint: url.href };
 }
 
 /**
@@ -91,12 +111,12 @@ export function serverOfCard(card: unknown, pageOrigin: string): ServerOfCard | 
     return null;
   }
   const pageScheme = URL.parse(pageOrigin)?.protocol ?? 'https:';
-  const endpoint = card.remotes.map((remote) => usableEndpoint(remote, pageScheme)).find(Boolean);
-  if (!endpoint) {
+  const remote = card.remotes.map((each) => usableEndpoint(each, pageScheme)).find(Boolean);
+  if (!remote) {
     return null;
   }
   const title = isText(card.title) ? card.title.trim() : undefined;
-  return { endpoint, name: card.name.trim(), description: card.description.trim(), ...(title ? { title } : {}) };
+  return { ...remote, name: card.name.trim(), description: card.description.trim(), ...(title ? { title } : {}) };
 }
 
 /** The entries of an AI Catalog that describe an MCP server, in the catalog's order. */

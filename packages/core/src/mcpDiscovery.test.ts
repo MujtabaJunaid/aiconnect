@@ -50,6 +50,26 @@ test('an endpoint with a variable or a required header the card does not fill is
   assert.equal(server?.endpoint, 'https://example.com/open');
 });
 
+test('the headers a card sets on its endpoint come with it, since the server may refuse a request without them', () => {
+  const server = serverOfCard(card([
+    streamable('https://example.com/mcp', { headers: [
+      { name: 'X-Plan', isRequired: true, value: 'free' },
+      { name: 'X-Locale', value: 'en' },
+      { name: 'X-Trace', description: 'Optional, the client may leave it out' },
+    ] }),
+  ]), 'https://example.com');
+  assert.deepEqual(server?.headers, { 'X-Plan': 'free', 'X-Locale': 'en' });
+});
+
+test('a required header whose value still has a variable to fill is passed over', () => {
+  const server = serverOfCard(card([
+    streamable('https://example.com/tenant', { headers: [{ name: 'X-Tenant', isRequired: true, value: '{tenant}' }] }),
+    streamable('https://example.com/mcp'),
+  ]), 'https://example.com');
+  assert.equal(server?.endpoint, 'https://example.com/mcp');
+  assert.equal(server?.headers, undefined);
+});
+
 test('an http endpoint serves a page on http only', () => {
   const remotes = [streamable('http://localhost:4100/mcp')];
   assert.equal(serverOfCard(card(remotes), 'https://example.com'), null);
@@ -84,6 +104,14 @@ test('the page\'s link is read first, and the catalog is not asked when it names
   assert.equal(server?.found, 'link');
   assert.equal(server?.cardUrl, 'https://example.com/cards/bookings.json');
   assert.deepEqual(asked, ['https://example.com/cards/bookings.json']);
+});
+
+test('a discovered server carries the headers its card sets, so the client can send them', async () => {
+  const remote = streamable('https://example.com/mcp', { headers: [{ name: 'X-Plan', isRequired: true, value: 'free' }] });
+  const { fetch } = site({ 'https://example.com/card.json': card([remote]) });
+  const server = await discoverMcpServer({ origin: 'https://example.com', links: ['https://example.com/card.json'], fetch });
+  assert.equal(server?.endpoint, 'https://example.com/mcp');
+  assert.deepEqual(server?.headers, { 'X-Plan': 'free' });
 });
 
 test('without a usable link, the origin\'s catalog leads to the card at its address', async () => {
