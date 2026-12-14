@@ -1,6 +1,32 @@
 # Contributing to AI Connect
 
-AI Connect is the SDK of TensorPass (https://tensorpass.app). This page tells you how to set the repository up, where each part lives, which rules the code follows and how a pull request is checked.
+## How a pull request gets considered
+
+A pull request from someone outside the maintainers goes through these steps before it is merged or closed.
+
+1. Two people other than its author approve its latest commit with a GitHub review and the "Approve" button. Anyone may review, including friends, and a reviewer may ask a coding agent to study the change with them.
+2. One of the two writes the technical review: they ran the tests, looked for regressions and say what they tested.
+3. The other writes the direction review: they say why merging the pull request matters for where the SDK and the apps are going, name the rule of the [direction of the project](#direction-of-the-project) it follows and give their arguments. One person cannot write both reviews.
+4. Both reviews follow the [review template](.github/REVIEW_TEMPLATE.md). A new commit makes the earlier approvals stale, so the two reviewers approve the new commit again. The check `Peer review` adds the label `peer-approved` once the two approvals are on the latest commit.
+5. A maintainer then reviews the pull request and decides. A pull request without the two approvals on its latest commit is not considered.
+6. A bug report or a guard report that no pull request has named three hours after it was opened gets one comment inviting a pull request that fixes it, with this rule. A feature request gets none, since it waits for a maintainer's decision, and neither does an issue about AI Wallet, whose code is not public.
+
+The maintainers are the people who hold the repository: its owner, the members of the TensorPass organization and its collaborators. Their pull requests skip the two peer reviews, and their approvals do not count toward the two.
+
+## Direction of the project
+
+The direction review says why merging the pull request matters for the project, names one of these rules and shows that the pull request follows it. A pull request that breaks one is reworked or closed.
+
+1. Normal behaviour needs no option. Before you add an option, ask whether anyone would turn it off. A chat keeps its conversation from page to page with no option to turn on (#365), and a prop added to serve one integration was removed (#366).
+2. A rare case gets no new public API. A new required key in an object every site passes breaks those sites, so an existing message carries the information instead (#369). A new field of a hook is accepted when it replaces an older field.
+3. Fix a bug where it starts. Extra tool calls come from AI Wallet's transports, so the fix belongs in the wallet, and the SDK passes the option through to it (#368).
+4. Accept what an app may legitimately send. A request field that does not change what the app gets back, such as a sampling, reasoning or safety setting, is accepted and ignored, since the visitor picks the model and its effort in AI Wallet (#377). A 400 answer stays for a field that changes the answer or needs stored state, such as logprobs, audio or a stored prompt.
+5. A guard changes only for a leak a real model produced, with the trace of that run, as [Change a guard](#change-a-guard) says. The model handles the other attacks, and the site's instructions to the model answer them before a guard rule does.
+6. A roadmap step, an issue with the label `roadmap`, follows the design of the step exactly and stays within that one step. Its review checks it line by line against the roadmap issue and its parent. A step that touches the guards, the tool approval gate or a second factor also gets a security review from the maintainers before it merges.
+
+## About this page
+
+AI Connect is the SDK of TensorPass (https://tensorpass.app). The rest of this page tells you how to set the repository up, where each part lives, which rules the code follows and how a pull request is checked.
 
 ## What you can contribute to
 
@@ -110,7 +136,7 @@ Keep 3 pull requests open at most. A fourth waits with the label `queued` until 
 
 A pull request that misses one of the eight points above gets the label `needs work` and a comment that names what is missing. It closes after 14 days without a change. A pull request for a feature nobody accepted, or one that bundles several subjects, is closed with a comment that points to the issue to open first.
 
-A maintainer reviews the pull request and runs the wallet's end to end tests when the change touches the wallet protocol.
+Once two peers approved the latest commit, as [How a pull request gets considered](#how-a-pull-request-gets-considered) says, a maintainer reviews the pull request and runs the wallet's end to end tests when the change touches the wallet protocol.
 
 ## Licence of your contribution
 

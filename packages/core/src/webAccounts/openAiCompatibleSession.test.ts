@@ -1,9 +1,14 @@
+// The chat session of a web account against a played provider: the request it sends, the answer it streams, the
+// tool calls it reads, the refusals and their codes, the renewal after a 401, a stream that breaks, and the end of
+// a call whose provider sends no byte for 5 minutes.
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runConversation } from '../toolLoop.ts';
 import type { ChatStart, ToolSource } from '../types.ts';
 import { webSession } from './openAiCompatibleSession.ts';
 import type { HttpFetch, WebSessionConfig } from './openAiCompatibleSession.ts';
+import { PROVIDER_SILENCE_MS } from './providerSilence.ts';
 import type { WebCredential } from './webAccountStore.ts';
 
 interface Call {
@@ -403,4 +408,79 @@ test('a provider the page cannot reach, and a stream cut after text, fail with t
   });
   const { fetch } = played([new Response(cut, { headers: { 'content-type': 'text/event-stream' } })]);
   await assert.rejects(webSession(config(fetch)).chat({ messages: [] }), { code: 'answer_interrupted' });
+});
+
+// A provider the test feeds by hand: the call resolves with a stream it writes to, and the fetch rejects with the
+// signal's reason once aborted, as a browser's fetch does while it waits for the headers.
+function heldProvider(answers: boolean) {
+  const encoder = new TextEncoder();
+  let write: (text: string) => void = () => undefined;
+  let called: () => void = () => undefined;
+  const reached = new Promise<void>((resolve) => {
+    called = resolve;
+  });
+  const fetch: HttpFetch = (_, init) => new Promise((resolve, reject) => {
+    called();
+    init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+    if (answers) {
+      resolve(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          write = (text) => controller.enqueue(encoder.encode(text));
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } }));
+    }
+  });
+  return { fetch, reached, write: (text: string) => write(text) };
+}
+
+// Whether a promise settled once the work queued so far ran.
+async function settledYet(answer: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  answer.then(() => undefined, () => undefined).finally(() => {
+    settled = true;
+  });
+  await new Promise(setImmediate);
+  return settled;
+}
+
+test('a provider that sends no byte for 5 minutes fails as down before any text, and as interrupted after it',
+  async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const headless = heldProvider(false);
+    const waiting = webSession(config(headless.fetch)).chat({ messages: [] });
+    await headless.reached;
+    t.mock.timers.tick(PROVIDER_SILENCE_MS - 1);
+    assert.equal(await settledYet(waiting), false);
+    t.mock.timers.tick(1);
+    await assert.rejects(waiting, { status: 504, code: 'provider_down' });
+
+    const silent = heldProvider(true);
+    let streamed = () => undefined as void;
+    const texted = new Promise<void>((resolve) => {
+      streamed = resolve;
+    });
+    const cut = webSession(config(silent.fetch)).chat({ messages: [], onText: () => streamed() });
+    await silent.reached;
+    silent.write(`data: ${JSON.stringify(TEXT_ANSWER[0])}\n\n`);
+    await texted;
+    t.mock.timers.tick(PROVIDER_SILENCE_MS - 1);
+    assert.equal(await settledYet(cut), false);
+    t.mock.timers.tick(1);
+    await assert.rejects(cut, { status: 504, code: 'answer_interrupted' });
+  });
+
+test('a provider that sends keepalive comments while its model thinks keeps the call past 5 minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const thinking = heldProvider(true);
+  const answer = webSession(config(thinking.fetch)).chat({ messages: [] });
+  await thinking.reached;
+  await new Promise(setImmediate);
+  for (let minute = 0; minute < 20; minute += 4) {
+    t.mock.timers.tick(PROVIDER_SILENCE_MS - 1_000);
+    thinking.write(': OPENROUTER PROCESSING\n\n');
+    await new Promise(setImmediate);
+  }
+  assert.equal(await settledYet(answer), false);
+  thinking.write(TEXT_ANSWER.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
+  assert.equal((await answer).message.content, 'Read Piranesi.');
 });

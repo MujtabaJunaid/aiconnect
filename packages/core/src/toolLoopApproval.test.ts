@@ -1,7 +1,7 @@
 // The approval gate in the conversation loop: a run without `approval` unchanged, the approval instructions the model
 // reads, a card approved, declined, left to expire or stopped, a kind approved for the conversation, a read only
 // tool, the Auto classifier's allow and block with its fallback to Ask after 3 blocks in a row or 20 in the
-// conversation, a blocked call allowed anyway, and a deny rule in Trust.
+// conversation, the classifier's own session, a blocked call allowed anyway, and a deny rule in Trust.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -483,6 +483,21 @@ test('the classifier reads the visitor\'s messages and the earlier calls, and no
   assert.ok(!input.includes('search_books done'), 'the search\'s result stays out');
   assert.ok(!input.includes(APPROVAL_INSTRUCTIONS.slice(0, 40)), 'the SDK\'s own instructions stay out');
 });
+
+test('with `classifier` set, the classifier asks that session and the run\'s session receives no classifier request',
+  async () => {
+    const { tools, ran } = bookshop();
+    const run = playedSession([calling(ORDER), says('Ordered.')]);
+    const judge = playedSession([], [ALLOW]);
+    const auto = answering({ mode: 'auto' });
+    auto.approval.classifier = judge.session;
+    await runConversation({ session: run.session, tools, messages: QUESTION, approval: auto.approval });
+    assert.equal(ran.length, 1);
+    assert.equal(judge.classified.length, 1);
+    assert.equal(judge.requests.length, 0);
+    assert.equal(run.classified.length, 0);
+    assert.equal(run.requests.length, 2);
+  });
 
 test('3 blocks in a row switch Auto to Ask, and an approval on the card switches it back', async () => {
   const { tools } = bookshop();

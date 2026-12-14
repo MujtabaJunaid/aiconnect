@@ -11,9 +11,11 @@
 // guard or by `stop`, or runs as the visitor leaves the page keeps them: the next question reads what the tools did,
 // the modules' Try again continues the turn from there, and an action they took, such as an order, is not asked for
 // again. A call whose result never came, as when the page closed while it ran, reads to the model as interrupted
-// with an unknown outcome (interruptedCalls.ts). The conversation is kept for the rest of the tab's visit, after each
-// answer and each of those writes, so the next page of the site takes it back (savedConversation.ts). The kinds of
-// call the visitor approved and the classifier's blocks are kept until `reset` or the next page.
+// with an unknown outcome (interruptedCalls.ts), unless the tool source can resume it, as `McpToolSource` does for a
+// task its server keeps: the next page asks the source for its result and continues the turn. A chat that leaves the
+// page, as on a route change, leaves such a task to run. The conversation is kept for the rest of the tab's visit,
+// after each answer and each of those writes, so the next page of the site takes it back (savedConversation.ts). The
+// kinds of call the visitor approved and the classifier's blocks are kept until `reset` or the next page.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject, SetStateAction } from 'react';
@@ -25,8 +27,9 @@ import { UNKNOWN_READS } from '@tensorpass/aiconnect/attachments';
 import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import { useAiConnect } from './AiConnectProvider.tsx';
 import type { ToolApproval } from './chatApproval.ts';
-import { allowCall, continueTurn, sendQuestion } from './chatRun.ts';
+import { allowCall, continueTurn, PAGE_LEFT, resumeWaitingCalls, sendQuestion } from './chatRun.ts';
 import { useCosignWatch } from './cosignWatch.ts';
+import { waitingCalls } from './interruptedCalls.ts';
 import type { AnswerFailure, ChatApproval, RunningAnswer, SendContext } from './chatRun.ts';
 import { useConversationKey, useKeptConversation } from './useKeptConversation.ts';
 
@@ -95,17 +98,19 @@ const NO_LINKS = () => false;
 
 // Whether the chat left the page, as on a route change or when its element is removed. Leaving stops the answer it
 // runs, and a question sent after it, as one queued while the visitor connected, asks nothing: either would go on
-// streaming on the visitor's account, and run the site's tools, for a turn no one sees. The cleanup reads the answer
-// running at that moment, as `stop` does. StrictMode's second run of the effect finds the chat on the page again.
-function useLeftPage(stop: () => void): RefObject<boolean> {
+// streaming on the visitor's account, and run the site's tools, for a turn no one sees. Leaving stops the answer with
+// its own reason (`PAGE_LEFT`), which leaves a task the site's server runs going for the page that shows the chat
+// next. The cleanup reads the answer running at that moment, as `stop` does. StrictMode's second run of the effect
+// finds the chat on the page again.
+function useLeftPage(leave: () => void): RefObject<boolean> {
   const left = useRef(false);
   useEffect(() => {
     left.current = false;
     return () => {
       left.current = true;
-      stop();
+      leave();
     };
-  }, [stop]);
+  }, [leave]);
   return left;
 }
 
@@ -189,6 +194,24 @@ function useRuns(contextOf: (connection: SendContext['connection']) => SendConte
   return { send, continueLast };
 }
 
+// Once the page took back a conversation whose last answer's calls wait for their result, continues that turn once
+// (chatRun.ts): the run it starts asks the tool source for each result.
+function useResumedCalls(restored: boolean, chat: ChatState,
+  contextOf: (connection: SendContext['connection']) => SendContext, left: RefObject<boolean>) {
+  const { client } = useAiConnect();
+  const resumedRef = useRef(false);
+  const { transcriptRef } = chat;
+  useEffect(() => {
+    const connection = client.state;
+    const waiting = waitingCalls(transcriptRef.current);
+    if (!restored || resumedRef.current || left.current || connection.status !== 'connected' || waiting.length === 0) {
+      return;
+    }
+    resumedRef.current = true;
+    void resumeWaitingCalls(contextOf(connection), waiting);
+  }, [restored, client, contextOf, left, transcriptRef]);
+}
+
 // What takes turns back: `reset` starts the conversation again, and the answer it ran and the one that answer stopped
 // keep nothing. `dropFailedTurn` takes back the last turn when it failed before the model asked for any tool and shows
 // no text of its answer, so asking it again does not repeat it; such a turn holds no message of the transcript. A
@@ -230,11 +253,13 @@ export function useChatKeptUnder(options: UseAiChatOptions, key: string | null) 
   const { transcriptRef, turnStartsRef, runningRef, activeGuardRef, setGuard, setTurns } = chat;
   const { turns, busy, latestTurnsRef } = chat;
   const stop = useCallback(() => runningRef.current?.controller.abort(), [runningRef]);
-  const left = useLeftPage(stop);
+  const left = useLeftPage(useCallback(() => runningRef.current?.controller.abort(PAGE_LEFT), [runningRef]));
   const { restored, forget, keep } = useKeptConversation({ key, client, system, guards, transcript: transcriptRef,
-    turnStarts: turnStartsRef, activeGuard: activeGuardRef, setGuard, setTurns, running: { turns, busy,
-      latestTurns: latestTurnsRef, answer: runningRef } });
-  const { send, continueLast } = useRuns(useRunContext(options, chat, left, keep), left);
+    turnStarts: turnStartsRef, resumes: options.tools?.resume !== undefined, activeGuard: activeGuardRef, setGuard,
+    setTurns, running: { turns, busy, latestTurns: latestTurnsRef, answer: runningRef } });
+  const contextOf = useRunContext(options, chat, left, keep);
+  const { send, continueLast } = useRuns(contextOf, left);
+  useResumedCalls(restored, chat, contextOf, left);
   useCosignWatch(turns, setTurns, options.approval);
   const { reset, dropFailedTurn } = useTakeBacks(chat, system, forget);
 

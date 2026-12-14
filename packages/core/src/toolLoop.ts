@@ -18,7 +18,6 @@ import { answerPiece } from './answerSteps.ts';
 import { DENIED, gateToolCall, memoryOf } from './approval/approvalGate.ts';
 import type { ConversationApproval } from './approval/approvalGate.ts';
 import { withApprovalInstructions } from './approval/approvalInstructions.ts';
-import { noteApproval } from './approval/approvalMemory.ts';
 import { checkApprovalPolicy } from './approval/approvalPolicy.ts';
 import { readChangesData, withChangesDataArgument } from './approval/readOnlyClaim.ts';
 import type { ApprovalMemory } from './approval/approvalMemory.ts';
@@ -26,10 +25,11 @@ import { GuardStop } from './guards/chatGuard.ts';
 import type { ChatGuard } from './guards/chatGuard.ts';
 import type { AnswerStop } from './guards/policy.ts';
 import { toolError } from './toolError.ts';
-import { drawnToolResult, hasImages, toolResultsForModel, toolResultStandIn } from './toolResults.ts';
+import { interruptedResultOf, resumeWaiting, runAllowedCall, runToolCall, waitingCalls } from './toolLoopCalls.ts';
+import type { ResumedWait } from './toolLoopCalls.ts';
+import { toolResultsForModel } from './toolResults.ts';
 import type {
-  AssistantMessage, ChatMessage, ChatResponse, ProviderSession, ToolCall, ToolDefinition, ToolMessage, ToolResultPart,
-  ToolSource,
+  AssistantMessage, ChatMessage, ChatResponse, ProviderSession, ToolCall, ToolDefinition, ToolSource,
 } from './types.ts';
 import { untilStopped } from './untilStopped.ts';
 import { WalletRequestError } from './walletProvider.ts';
@@ -38,8 +38,6 @@ const DEFAULT_MAX_STEPS = 6;
 // The tool calls run for one answer of the model. The calls past it get a tool error.
 const DEFAULT_MAX_TOOL_CALLS = 8;
 const NOT_OFFERED = toolError('this tool is not available');
-// Added to the id of a blocked call the visitor allowed anyway, for the second time it reaches the model.
-const ALLOWED_SUFFIX = '_allowed';
 const TOO_MANY_CALLS = toolError('too many tool calls in one answer');
 // The status of an answer that stopped in its middle, as a web account gives it (openAiCompatibleSession.ts).
 const INTERRUPTED_STATUS = 502;
@@ -72,14 +70,14 @@ export interface ConversationOptions extends ConversationHooks {
 }
 
 // The answer's text as it streams, checked with everything streamed before it in the question.
-interface StreamWatch {
+export interface StreamWatch {
   onText: (delta: string) => void;
   // A tool call the page is shown: the text after it opens a paragraph of its own.
   toolCalled: () => void;
   stopped: () => AnswerStop | null;
 }
 
-interface ConversationRun {
+export interface ConversationRun {
   options: ConversationOptions;
   // The messages the model reads before the run's own: the site's, with the approval instructions when it has any.
   history: ChatMessage[];
@@ -211,35 +209,6 @@ function refuseEmptyAnswer(run: ConversationRun, { message, finishReason }: Chat
   }
 }
 
-// The tool's result as the conversation keeps it: its images drawn again when the model reads them, and their stand
-// in otherwise. A result whose images none could be drawn reads as the stand in of the whole result, one JSON
-// document, as for a model that reads no images.
-async function keptResult(result: string | ToolResultPart[], images: boolean): Promise<string | ToolResultPart[]> {
-  const drawn = images ? await drawnToolResult(result) : result;
-  return images && hasImages(drawn) ? drawn : toolResultStandIn(result);
-}
-
-// Runs one call with the run's signal, and with the approval token of a call the visitor's factor confirmed. A failing
-// tool answers the model with a tool error, while a stopped run ends the conversation, so Stop does not wait for a
-// tool that hangs.
-async function runToolCall(tools: ToolSource, call: ToolCall, run: ConversationRun,
-  approvalToken?: string): Promise<ToolMessage> {
-  const { options: hooks, signal } = run;
-  const images = hooks.toolImages === true;
-  hooks.onToolCall?.(call);
-  let content: string | ToolResultPart[];
-  try {
-    const callOptions = { signal, images, ...(approvalToken ? { approvalToken } : {}) };
-    const result = await untilStopped(tools.callTool(call.name, call.arguments, callOptions), signal);
-    content = await untilStopped(keptResult(result, images), signal);
-  } catch (error) {
-    signal?.throwIfAborted();
-    content = toolError(error instanceof Error ? error.message : String(error));
-  }
-  hooks.onToolResult?.(call, toolResultStandIn(content));
-  return { role: 'tool', toolCallId: call.id, name: call.name, content };
-}
-
 // The tools of one step: the site's source and the definitions the model was offered at that step.
 interface OfferedTools {
   source: ToolSource;
@@ -271,8 +240,8 @@ async function approvalOf(
     return {};
   }
   const outcome = await gateToolCall({
-    approval: options.approval, memory: approvalMemory, session: options.session, offered: tools.definitions,
-    messages: [...options.messages, ...run.added, ...results], signal: run.signal,
+    approval: options.approval, memory: approvalMemory, classifier: options.approval.classifier ?? options.session,
+    offered: tools.definitions, messages: [...options.messages, ...run.added, ...results], signal: run.signal,
   }, call, changesData);
   if (!('refusal' in outcome)) {
     return outcome;
@@ -286,8 +255,11 @@ async function approvalOf(
 }
 
 // Answers every call of one model answer, so each call keeps its result in the conversation. A stopped
-// conversation runs no further tool.
-async function answerToolCalls(run: ConversationRun, calls: ToolCall[], tools: OfferedTools): Promise<ChatMessage[]> {
+// conversation runs no further tool. The calls of an answer an earlier run left without results, which the source
+// holds (`resumed`), pass the approval gate as any call does, and the source gives each one's result without running
+// the tool: a resumed call the visitor declines, or whose card expires, has its task cancelled and reads the refusal.
+async function answerToolCalls(run: ConversationRun, calls: ToolCall[], tools: OfferedTools,
+  resumed?: ReadonlyMap<string, ResumedWait | null>): Promise<ChatMessage[]> {
   const { options } = run;
   const limit = options.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
   const results: ChatMessage[] = [];
@@ -301,14 +273,17 @@ async function answerToolCalls(run: ConversationRun, calls: ToolCall[], tools: O
     const { call } = read;
     const refused = refusalOf(call, tools.definitions, ran < limit);
     const approved: Approved = refused ? { refusal: refused } : await approvalOf(run, read, tools, results);
+    const held = resumed?.get(call.id);
     if ('refusal' in approved) {
+      held?.decline.abort();
       results.push(approved.refusal);
       continue;
     }
     ran += 1;
     // A refused call never reaches `onToolCall`, so the page opens no paragraph for it, and nor does the guard.
     run.watch?.toolCalled();
-    const result = await runToolCall(tools.source, call, run, approved.approvalToken);
+    const result = await runToolCall(tools.source, call, run,
+      { approvalToken: approved.approvalToken, resumed: held?.waited });
     options.guard?.remember([result]);
     results.push(result);
   }
@@ -321,18 +296,20 @@ function concluding(message: AssistantMessage): AssistantMessage {
   return message.toolCalls?.length ? { role: 'assistant', content: message.content } : message;
 }
 
-// The call a safety check blocked and the visitor allowed anyway, run once with the arguments the visitor saw. The
-// conversation already holds the block under the call's id, so the run adds the call again under an id of its own,
-// which providers require to be unique, while the interface's hooks see the call it showed.
-async function runAllowedCall(run: ConversationRun, tools: ToolSource, call: ToolCall): Promise<void> {
-  const sent = { ...call, id: `${call.id}${ALLOWED_SUFFIX}` };
-  run.added.push({ role: 'assistant', content: '', toolCalls: [sent] });
-  run.watch?.toolCalled();
-  const result = await runToolCall(tools, call, run);
-  run.options.guard?.remember([result]);
-  run.added.push({ ...result, toolCallId: sent.id });
-  if (run.approvalMemory) {
-    noteApproval(run.approvalMemory);
+// The calls the conversation's last answer holds with no result, as a page that loaded while they ran leaves them.
+// The source's `resume` says at once which ones it holds: each of those passes the approval gate and gets its result
+// from the source. Every other call, and every call when the source has no `resume`, gets the interrupted result with
+// no card, since the tool may have acted.
+async function answerWaitingCalls(run: ConversationRun,
+  catalog: (source: ToolSource) => Promise<ToolDefinition[]>): Promise<void> {
+  const { tools, messages } = run.options;
+  const waiting = waitingCalls(messages);
+  const resumed = tools ? resumeWaiting(tools, waiting, run) : new Map<string, null>();
+  const held = waiting.filter((call) => resumed.get(call.id));
+  run.added.push(...waiting.filter((call) => !resumed.get(call.id)).map(interruptedResultOf));
+  if (tools && held.length > 0) {
+    const definitions = await untilStopped(catalog(tools), run.signal);
+    run.added.push(...await answerToolCalls(run, held, { source: tools, definitions }, resumed));
   }
 }
 
@@ -341,19 +318,19 @@ async function runAllowedCall(run: ConversationRun, tools: ToolSource, call: Too
 export async function runConversation(options: ConversationOptions): Promise<ChatMessage[]> {
   const run = startRun(options);
   const { tools } = options;
+  // The catalog is read once, at the first step that offers tools. A run of one step never reads it, so
+  // a catalog that cannot be read does not stop an answer that could not have used it.
+  let catalog: Promise<ToolDefinition[]> | undefined;
+  const catalogOf = (source: ToolSource) => catalog ??= source.listTools({ signal: run.signal });
+  await answerWaitingCalls(run, catalogOf);
   if (tools && options.allowedCall) {
     await runAllowedCall(run, tools, options.allowedCall);
   }
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
-  // The catalog is read once, at the first step that offers tools. A run of one step never reads it, so
-  // a catalog that cannot be read does not stop an answer that could not have used it.
-  let catalog: Promise<ToolDefinition[]> | undefined;
 
   for (let step = 0; step < maxSteps; step += 1) {
     // The last step offers no tools, so the model has to conclude.
-    const offered = tools && step < maxSteps - 1
-      ? await untilStopped(catalog ??= tools.listTools({ signal: run.signal }), run.signal)
-      : undefined;
+    const offered = tools && step < maxSteps - 1 ? await untilStopped(catalogOf(tools), run.signal) : undefined;
     const response = await askModel(run, offered);
     refuseCutToolCalls(response);
     const { message } = response;

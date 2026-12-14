@@ -4,14 +4,17 @@
 // once an answer failed after its tools ran. The conversation is kept in `transcript` as the run goes (runRecord.ts):
 // the model's answer that asks for tools as it arrives, each tool's result as it returns, and the answer once the run
 // ends. What those tools did has happened, such as an order placed, so they stay whatever ends the run, a failure, a
-// guard's stop, the visitor's stop or the page that goes, and the next model reads them while the turn shows them.
+// guard's stop, the visitor's stop or the page that goes, and the next model reads them while the turn shows them. A
+// chat whose tool source can resume a call (`ToolSource.resume`) and that took back a last answer whose calls wait for
+// their result continues that turn (`resumeWaitingCalls`): the conversation loop passes each call through the approval
+// gate and asks the source for its result, running no tool.
 
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import {
   appendAnswer, failureCodeOf, GuardStop, runConversation, takesToolImages, toolResultsForModel,
 } from '@tensorpass/aiconnect';
 import type {
-  AiConnect, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, ConnectionState, ContentPart, ConversationHooks,
+  AiConnect, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, ConnectionState, ContentPart,
   ConversationOptions, ProviderSession, ReadableParts, ToolCall, ToolSource, WalletFailureCode,
 } from '@tensorpass/aiconnect';
 import { partsForModel, UNKNOWN_READS } from '@tensorpass/aiconnect/attachments';
@@ -20,7 +23,14 @@ import { failureText } from './messages.ts';
 import type { FailureMessages, ModuleMessages } from './messages.ts';
 import { recordedGuard, recordedSession, RunRecord } from './runRecord.ts';
 import { withinRequestBudget } from './transcriptBudget.ts';
+import { lastTurnHooks } from './turnHooks.ts';
+import type { TurnHooks } from './turnHooks.ts';
 import type { AskedQuestion, ChatTurn, ToolActivity } from './useAiChat.ts';
+
+// The reason a chat that leaves the page stops its answer with. The visitor's Stop aborts with the default reason,
+// which cancels a task the site's MCP server runs; leaving stops the waiting and leaves the task to run, for the page
+// that shows the chat next to resume the call.
+export const PAGE_LEFT = new Error('The chat left the page');
 
 function updateLast(turns: ChatTurn[], change: (turn: ChatTurn) => ChatTurn): ChatTurn[] {
   return [...turns.slice(0, -1), change(turns.at(-1)!)];
@@ -98,88 +108,6 @@ function runWrites(signal: AbortSignal, targets: WriteTargets): RunWrites {
   };
 }
 
-// The hooks that write a run into the last turn, with what the run's own end takes back.
-interface TurnHooks extends Required<Pick<ConversationHooks, 'onText' | 'onToolCall' | 'onToolResult'>> {
-  // A call the visitor saw on a card or as a block, which did not run: the text after it opens a paragraph too.
-  callShown: () => void;
-  // The conversation saved the model's answer, which holds the words streamed since the last one it saved.
-  settle: () => void;
-  // The answer saved last left the conversation, and its words are streamed words the model never reads again.
-  unsettle: () => void;
-  // The turn without the words streamed since the last answer the conversation saved, which no model reads.
-  withoutUnsettled: (turn: ChatTurn) => ChatTurn;
-  // The same change, made once as the run ends: the words it takes back are gone from the turn.
-  takeBackText: () => (turn: ChatTurn) => ChatTurn;
-}
-
-// Words the turn shows, streamed in one paragraph, and whether the first of them opened it.
-interface StreamedWords {
-  words: string;
-  opened: boolean;
-}
-
-// The answer without `streamed`, the last words it shows: their text, and the paragraph break the first of them
-// opened, which `appendAnswer` adds after text that does not end in white space.
-function withoutWords(answer: string, { words, opened }: StreamedWords): string {
-  const kept = answer.slice(0, answer.length - words.length);
-  return opened && kept.endsWith('\n\n') ? kept.slice(0, -2) : kept;
-}
-
-// Writes the conversation's progress into the last turn, as the answer streams and the tools run. The
-// words the model writes after a tool call start a paragraph of their own: `appendAnswer` joins them after
-// the same tool calls as the answer guard does, so the guard reads the answer as the turn shows it. A run's first
-// words open one too, since a run that continues a turn answers the results it ends on. A call the visitor approved
-// on a card keeps its activity, which the card opened. The words since the last answer the conversation saved belong
-// to an answer it does not hold: once a run that fails or stops kept a message, its turn loses them, and shows what
-// the model reads.
-function lastTurnHooks(updateTurn: TurnWrites['updateTurn'], guard: ChatGuard): TurnHooks {
-  let newStep = true;
-  let unsettled: StreamedWords[] = [];
-  let lastSettled: StreamedWords[] = [];
-  const callShown = () => {
-    newStep = true;
-  };
-  const settle = () => {
-    lastSettled = unsettled;
-    unsettled = [];
-  };
-  const withoutUnsettled = (turn: ChatTurn): ChatTurn => (
-    { ...turn, answer: unsettled.reduceRight(withoutWords, turn.answer) });
-  return {
-    callShown,
-    settle,
-    unsettle: () => {
-      unsettled = [...lastSettled, ...unsettled];
-      lastSettled = [];
-    },
-    withoutUnsettled,
-    onText: (delta) => {
-      const last = unsettled.at(-1);
-      if (newStep || !last) {
-        unsettled.push({ words: delta, opened: newStep });
-      } else {
-        last.words += delta;
-      }
-      const opensStep = newStep;
-      newStep = false;
-      updateTurn((turn) => ({ ...turn, answer: appendAnswer(turn.answer, delta, opensStep) }));
-    },
-    onToolCall: (call) => {
-      callShown();
-      updateTurn((turn) => withActivity(turn, call, (activity) => ({ ...activity, result: null }),
-        guard.toolVisible(call.name)));
-    },
-    onToolResult: (call, result) => updateTurn((turn) => ({
-      ...turn, tools: turn.tools.map((activity) => (activity.call.id === call.id ? { ...activity, result } : activity)),
-    })),
-    takeBackText: () => {
-      const taken = unsettled;
-      unsettled = [];
-      return (turn) => ({ ...turn, answer: taken.reduceRight(withoutWords, turn.answer) });
-    },
-  };
-}
-
 // What a chat with approval keeps across its questions: the site's setting, the conversation's memory and the way
 // a blocked call is allowed anyway.
 export interface ChatApproval {
@@ -220,7 +148,10 @@ function conversationOf(run: QuestionRun, messages: ChatMessage[]): Conversation
       turn.onToolResult(call, result);
       record.returned(call, result);
     },
-    approval: approval && runApproval({ ...approval, guard, updateTurn: writes.updateTurn, callShown }),
+    approval: approval && runApproval({
+      ...approval, guard, updateTurn: writes.updateTurn, callShown,
+      keepBlock: (call, reason) => record.blocked(call, reason),
+    }),
   };
 }
 
@@ -247,7 +178,7 @@ function showStop(stop: GuardStop, run: QuestionRun, copy: ModuleMessages) {
 // placed, and the turn loses the words written since, which no model reads. A run that saved nothing keeps nothing,
 // and its turn keeps the words written until then.
 function showStopped(run: QuestionRun) {
-  run.record.interrupted();
+  run.record.interrupted(run.signal.reason === PAGE_LEFT && run.tools?.resume !== undefined);
   if (run.record.kept) {
     run.writes.lasting.updateTurn(run.turn.takeBackText());
   }
@@ -475,4 +406,15 @@ export function allowCall(call: ToolCall, context: SendContext): Promise<void> {
 // so the model answers those results, with the tools still offered, and runs none of them again.
 export function continueTurn(context: SendContext): Promise<void> {
   return continueLast(context, (turn) => turn);
+}
+
+// Continues the last turn, whose answer's calls an earlier run left without a result (`waiting`): the conversation
+// loop passes each one through the approval gate and asks the tool source for its result, running no tool, then asks
+// the model. The turn, kept as stopped when the page left, runs again until its answer ends.
+export function resumeWaitingCalls(context: SendContext, waiting: ToolCall[]): Promise<void> {
+  return runOnChat(context, { continued: (turn) => ({ ...turn, stopped: false }) }, async (run) => {
+    run.record.resuming(waiting);
+    await settledReads(run, context);
+    keepAnswer(run, await runConversation(conversationOf(run, context.transcript.current)));
+  });
 }

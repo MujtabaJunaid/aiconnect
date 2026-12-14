@@ -46,7 +46,7 @@ export const arFailures: FailureMessages = {
   local: {
     approval_needed: 'ينتظر TensorPass موافقتك على هذا الموقع. اضغط على إشعار TensorPass للموافقة عليه.',
     wallet_window_closed: 'أُغلق TensorPass قبل النهاية. اضغط على استخدام TensorPass مرة أخرى للإنهاء.',
-    wallet_stopped: 'أُغلق TensorPass على هذا الهاتف. افتح TensorPass، ثم حاول مرة أخرى.',
+    wallet_stopped: 'توقف TensorPass عن الاستجابة على هذا الهاتف. افتح TensorPass، ثم حاول مرة أخرى.',
   },
   web: {
     plan_inactive: 'خطة TensorPass الخاصة بك غير مفعّلة. اختر خطة لمواصلة استخدامها.',

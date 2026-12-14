@@ -73,7 +73,6 @@ export async function POST(request: Request) {
   }
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
-    enableJsonResponse: true,
     maxRequestBodySize: MAX_BODY_BYTES,
   });
   await createServer().connect(transport);

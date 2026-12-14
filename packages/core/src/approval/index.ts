@@ -5,7 +5,7 @@
 
 export { APPROVAL_INSTRUCTIONS, withApprovalInstructions } from './approvalInstructions.ts';
 export { blocked, DECLINED, DENIED, expired } from './approvalGate.ts';
-export type { ConversationApproval, GateOutcome, SettledUpdate } from './approvalGate.ts';
+export type { ConversationApproval, SettledUpdate } from './approvalGate.ts';
 export {
   BLOCKS_IN_A_CONVERSATION, BLOCKS_IN_A_ROW, createApprovalMemory, noteApproval,
 } from './approvalMemory.ts';

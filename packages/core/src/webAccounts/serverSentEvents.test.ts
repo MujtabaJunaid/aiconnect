@@ -20,7 +20,7 @@ function streamOf(...chunks: string[]): Response {
 
 async function eventsOf(...chunks: string[]): Promise<Record<string, unknown>[]> {
   const events: Record<string, unknown>[] = [];
-  for await (const event of serverSentEvents(streamOf(...chunks))) {
+  for await (const event of serverSentEvents(streamOf(...chunks).body)) {
     events.push(event);
   }
   return events;

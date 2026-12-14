@@ -9,6 +9,9 @@
 // the visitor signs out of a web account or disconnects the site in the wallet. A page that has not connected yet keeps
 // it, whatever it answers until then: a locked wallet answers `disconnected` until the visitor unlocks it, and an
 // Android phone answers `noWallet` until the TensorPass app answers the page. New chat forgets it too.
+//
+// A chat whose tool source can resume a call (`ToolSource.resume`) takes the calls of the last answer back waiting for
+// their result, for the chat to ask the source for them (chatRun.ts); any other chat gives them the interrupted result.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
@@ -35,6 +38,8 @@ export interface KeptChat {
   transcript: RefObject<ChatMessage[]>;
   // Where the messages of each turn begin in the transcript, turn by turn.
   turnStarts: RefObject<number[]>;
+  // Whether the chat's tool source can resume a call that started without a result.
+  resumes: boolean;
   activeGuard: RefObject<ChatGuard | null>;
   setGuard: Dispatch<SetStateAction<ChatGuard | null>>;
   setTurns: Dispatch<SetStateAction<ChatTurn[]>>;
@@ -113,7 +118,7 @@ function save(key: string, kept: KeptChat): void {
 // Takes back what an earlier page kept under `key`, when the account that answers this page answered it. A
 // conversation of another account is forgotten, since its questions and its tools' results belong to that account.
 function takeBack(key: string, state: Extract<ConnectionState, { status: 'connected' }>, kept: KeptChat): boolean {
-  const saved = readConversation(key);
+  const saved = readConversation(key, undefined, kept.resumes);
   if (!saved) {
     return false;
   }

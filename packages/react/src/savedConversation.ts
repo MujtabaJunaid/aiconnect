@@ -20,7 +20,8 @@
 // empty one. The files the visitor attached and the images the tools returned give way to notes, since one photo
 // would fill the storage; their chips keep their name and size. A turn that failed stays out, and an answer still
 // streaming when the page left is kept as stopped. A call the page left before its result came reads back with the
-// interrupted result (interruptedCalls.ts). Past `SAVED_CONVERSATION_LIMIT` characters the oldest turns give way with
+// interrupted result (interruptedCalls.ts), unless the chat's tool source can resume it: the calls of the last answer
+// then read back waiting for their result. Past `SAVED_CONVERSATION_LIMIT` characters the oldest turns give way with
 // their exchanges. A conversation that does not read back, or that another version of this format wrote, is dropped.
 
 import { toolResultsForModel } from '@tensorpass/aiconnect';
@@ -210,8 +211,10 @@ function isStored(value: unknown): value is StoredConversation {
 }
 
 // The conversation kept under `key`, or null. One that does not read back is forgotten. A call kept without its result
-// reads back with the interrupted result, so the model checks before doing it again.
-export function readConversation(key: string, storage: Storage | null = tabStorage()): SavedConversation | null {
+// reads back with the interrupted result, so the model checks before doing it again, except the calls of the last
+// answer when `leavesWaiting` says the chat's tool source can resume them.
+export function readConversation(key: string, storage: Storage | null = tabStorage(),
+  leavesWaiting = false): SavedConversation | null {
   const text = attempt(() => storage?.getItem(key) ?? null);
   if (!text) {
     return null;
@@ -222,7 +225,11 @@ export function readConversation(key: string, storage: Storage | null = tabStora
     return null;
   }
   const { turns, exchanges, open, account } = stored;
-  return { turns, exchanges: exchanges.map(withInterruptedResults), open, account };
+  const last = exchanges.length - 1;
+  const completed = exchanges.map(
+    (exchange, index) => withInterruptedResults(exchange, leavesWaiting && index === last),
+  );
+  return { turns, exchanges: completed, open, account };
 }
 
 // Whether the conversation may go on with `account` answering: the account that answered it, or any account for a

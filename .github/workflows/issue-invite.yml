@@ -1,0 +1,36 @@
+# The invitation to fix an issue (CONTRIBUTING.md, "How a pull request gets considered"): every hour, each open issue
+# a contributor opened at least three hours earlier that no pull request has named yet gets one comment inviting a
+# pull request and stating the peer review rule. The marker of issueInvite.mjs keeps it to one comment per issue, and
+# a maintainer's issue gets none. The job checks out the default branch's .github/scripts alone and runs no code of
+# any pull request. A maintainer can also start a run by hand.
+name: Issue invitation
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  invite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    concurrency:
+      group: issue-invite
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Invite a pull request on the issues that are due
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node .github/scripts/issueInviteRun.mjs

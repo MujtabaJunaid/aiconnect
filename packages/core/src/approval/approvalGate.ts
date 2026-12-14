@@ -32,6 +32,11 @@ export interface ConversationApproval {
   ask: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
   onUpdate?: (call: ToolCall, update: SettledUpdate, tool: ToolDefinition) => void;
   memory?: ApprovalMemory;
+  // The session the Auto classifier asks, the run's own session when left out. An agent whose session adds its
+  // thread to each request, saves each request as a step or streams each answer to the screen passes a plain one,
+  // so the classifier's request reads its own instructions first and its JSON verdict stays out of the thread and
+  // off the screen. Claude Code's auto mode also sends its classifier a separate request.
+  classifier?: ProviderSession;
 }
 
 // An update once the call is settled: a card that waits is the business of `ask`.
@@ -40,7 +45,8 @@ export type SettledUpdate = ApprovalUpdate & { status: Exclude<ApprovalStatus, '
 export interface GateContext {
   approval: ConversationApproval;
   memory: ApprovalMemory;
-  session: ProviderSession;
+  // The session the Auto classifier asks: `approval.classifier`, or the run's own session.
+  classifier: ProviderSession;
   // The conversation so far as the site gave it and as the run added to it, without the SDK's approval instructions.
   messages: ChatMessage[];
   offered: ToolDefinition[];
@@ -164,7 +170,7 @@ async function askVisitor(context: GateContext, request: ApprovalRequest): Promi
 
 async function classify(context: GateContext, call: ToolCall, tool: ToolDefinition): Promise<string | null> {
   const input = classifierInput(context.messages, context.offered, call, tool);
-  const verdict = await classifyCall(context.session, input, context.signal);
+  const verdict = await classifyCall(context.classifier, input, context.signal);
   if (verdict.allow) {
     noteApproval(context.memory);
     return null;

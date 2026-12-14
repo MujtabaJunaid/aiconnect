@@ -26,18 +26,23 @@ function browserBeacon(): SendBeacon | null {
   return (address, body) => navigator.sendBeacon(address, body);
 }
 
-// The function that announces an event of the site's page, each event once. It does nothing without a site key
-// or where the browser cannot send a beacon.
+// The events this page load announced, as `<key> <event>`. The module runs once a document, so every client
+// the page builds, a client rebuilt when a component mounts again included, shares this record, and a page
+// that carries two site keys announces each key once.
+const announced = new Set<string>();
+
+// The function that announces an event of the site's page, once a page load for each key. It does nothing
+// without a site key or where the browser cannot send a beacon.
 export function siteBeacon(
   options: SiteBeaconOptions, send: SendBeacon | null = browserBeacon(),
 ): (event: SiteEvent) => void {
-  const sent = new Set<SiteEvent>();
   const address = `${options.planGateway ?? PLAN_GATEWAY}/_plan/explore/seen`;
   return (event) => {
-    if (!options.siteKey || !send || sent.has(event)) {
+    const once = `${options.siteKey} ${event}`;
+    if (!options.siteKey || !send || announced.has(once)) {
       return;
     }
-    sent.add(event);
+    announced.add(once);
     send(address, JSON.stringify({ key: options.siteKey, event }));
   };
 }

@@ -45,7 +45,7 @@ export const heFailures: FailureMessages = {
   local: {
     approval_needed: 'TensorPass ממתין לאישור שלכם לאתר הזה. הקישו על ההתראה של TensorPass כדי לאשר אותו.',
     wallet_window_closed: 'TensorPass נסגר לפני הסוף. הקישו שוב על שימוש ב TensorPass כדי לסיים.',
-    wallet_stopped: 'TensorPass נסגר בטלפון הזה. פתחו את TensorPass, ואז נסו שוב.',
+    wallet_stopped: 'TensorPass הפסיק להגיב בטלפון הזה. פתחו את TensorPass, ואז נסו שוב.',
   },
   web: {
     plan_inactive: 'המסלול שלכם ב TensorPass אינו פעיל. בחרו מסלול כדי להמשיך להשתמש בו.',

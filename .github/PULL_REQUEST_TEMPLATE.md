@@ -1,3 +1,9 @@
+## How this pull request gets considered
+
+This pull request is considered once two people other than its author approved its latest commit with a GitHub review. One writes a technical review that says what they ran and tested and the regressions they looked for. The other writes a direction review that names the rule of the project's direction the change follows, with arguments. A new commit needs the two approvals again. A maintainer then reviews the pull request and decides. Anyone may review, including friends. [CONTRIBUTING.md](https://github.com/tensorpass/aiconnect/blob/main/CONTRIBUTING.md#how-a-pull-request-gets-considered) gives the rule, the direction and the review template.
+
+* [ ] I asked two people to review the latest commit, one with a technical review and one with a direction review, as CONTRIBUTING.md says.
+
 ## Issue
 
 <!--

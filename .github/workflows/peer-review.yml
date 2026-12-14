@@ -1,0 +1,62 @@
+# The peer review rule of CONTRIBUTING.md: a contributor's pull request is taken into consideration once two people
+# other than its author and other than the maintainers approved its latest commit, one with a technical review and
+# the other with a direction review. On a pull request a contributor opens or reopens, the job posts the rule once,
+# then on every new commit it sets or removes the label peer-approved. A new commit makes earlier approvals stale,
+# so it takes the label off until two peers approve again.
+# The job checks out the default branch's .github/scripts alone and runs peerReviewRun.mjs, which reads the pull
+# request and its reviews from the API. It never checks out or runs the pull request's code, which is what makes
+# pull_request_target safe here. Maintainers are found from author_association and from the collaborator
+# permission, as in guard-proof.yml, since author_association says CONTRIBUTOR for a private organization member.
+# A review gives a read only token on a pull request from a fork, so the review job here writes nothing: its end
+# starts peer-review-label.yml through workflow_run, which reads the reviews and sets the label.
+# A maintainer's manual run (workflow_dispatch) posts the notice on every open pull request that lacks it and sets
+# the label, for the pull requests opened before the rule; the notice's marker keeps it to one notice each.
+# Since 2 December 2026 GitHub blocks pull_request_target on a public repository unless an Actions policy allows it.
+# A policy whose path is this file must allow pull_request_target and pull_request_review (Settings, Actions,
+# Policies), so renaming the file needs the same path change in the policy.
+name: Peer review
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rule:
+    if: github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    concurrency:
+      group: peer-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Post the rule once and set the label
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event_name == 'workflow_dispatch' && 'opened' || github.event.action }}
+          ALL_OPEN: ${{ github.event_name == 'workflow_dispatch' }}
+        run: node .github/scripts/peerReviewRun.mjs
+
+  review:
+    if: github.event_name == 'pull_request_review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Hand the review to peer-review-label.yml
+        run: echo "peer-review-label.yml reads the reviews of this pull request once this run ends."

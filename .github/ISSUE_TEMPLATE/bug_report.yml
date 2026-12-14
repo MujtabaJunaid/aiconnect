@@ -9,7 +9,7 @@ body:
 
         A maintainer reads a report when it shows the bug on a recent version with a reproduction anyone can run. A report without a version, a reproduction or the output it gave gets the label `needs reproduction`, and it closes after 7 days without one.
 
-        AI Wallet, the extension, lives in its own repository. When the answer reaches the SDK already wrong, say so in the report, and the maintainers take it to the wallet.
+        AI Wallet, the extension and the TensorPass app, lives in its own repository. For a bug in AI Wallet, or an answer that reaches the SDK already wrong, pick AI Wallet as the part, and the maintainers take it to the wallet.
   - type: dropdown
     id: part
     attributes:
@@ -25,6 +25,7 @@ body:
         - The WordPress plugin
         - The README
         - The docs at tensorpass.app/docs (name the page and quote the sentence in the reproduction)
+        - AI Wallet (the extension or the TensorPass app)
     validations:
       required: true
   - type: input

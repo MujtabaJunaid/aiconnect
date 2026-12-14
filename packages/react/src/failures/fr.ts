@@ -54,7 +54,7 @@ export const frFailures: FailureMessages = {
     approval_needed: 'TensorPass attend votre accord pour ce site. Touchez la notification de TensorPass pour '
       + 'l\'approuver.',
     wallet_window_closed: 'TensorPass s\'est fermé avant la fin. Touchez de nouveau Utiliser TensorPass pour terminer.',
-    wallet_stopped: 'TensorPass s\'est fermé sur ce téléphone. Ouvrez TensorPass, puis réessayez.',
+    wallet_stopped: 'TensorPass ne répond plus sur ce téléphone. Ouvrez TensorPass, puis réessayez.',
   },
   web: {
     plan_inactive: 'Votre forfait TensorPass n\'est pas actif. Choisissez un forfait pour continuer à l\'utiliser.',

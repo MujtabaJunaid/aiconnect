@@ -49,7 +49,7 @@ export const enFailures: FailureMessages = {
   local: {
     approval_needed: 'TensorPass needs your approval for this site. Tap the TensorPass notification to approve it.',
     wallet_window_closed: 'TensorPass closed before the end. Tap Use TensorPass again to finish.',
-    wallet_stopped: 'TensorPass closed on this phone. Open TensorPass, then try again.',
+    wallet_stopped: 'TensorPass stopped answering on this phone. Open TensorPass, then try again.',
   },
   web: {
     plan_inactive: 'Your TensorPass plan is not active. Choose a plan to keep using it.',

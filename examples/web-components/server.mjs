@@ -37,7 +37,7 @@ async function handleMcp(request, response) {
     return;
   }
   const server = bookServer();
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   response.on('close', () => {
     void transport.close();
     void server.close();

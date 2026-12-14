@@ -1,3 +1,6 @@
+// The failure texts a module shows the visitor: each code in each language, worded for the visitor's wallet, the
+// TensorPass app on the phone or an account on the page.
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WALLET_FAILURE_CODES, WalletRequestError } from '@tensorpass/aiconnect';
@@ -37,8 +40,10 @@ test('a failure names the visitor\'s wallet, and the phone and an account on the
     'TensorPass is locked. Unlock it, then try again.');
   assert.equal(failureText(failure('plan_inactive', 402), { ...context, host: 'local' }),
     'Your TensorPass plan is not active. Choose a plan in TensorPass to keep using it.');
-  assert.match(failureText(failure('approval_needed'), { ...context, host: 'local' }), /Tap the TensorPass notification/);
-  assert.match(failureText(failure('wallet_stopped', 503), { ...context, host: 'local' }), /closed on this phone/);
+  assert.match(failureText(failure('approval_needed'), { ...context, host: 'local' }),
+    /Tap the TensorPass notification/);
+  assert.match(failureText(failure('wallet_stopped', 503), { ...context, host: 'local' }),
+    /stopped answering on this phone/);
   for (const [locale, messages] of Object.entries(builtInFailureMessages)) {
     for (const code of WEB_CODES) {
       const line = failureText(failure(code), { account: 'OpenRouter', host: null, messages });

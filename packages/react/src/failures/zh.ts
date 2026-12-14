@@ -39,7 +39,7 @@ export const zhFailures: FailureMessages = {
   local: {
     approval_needed: 'TensorPass 需要你批准这个网站。请点按 TensorPass 的通知进行批准。',
     wallet_window_closed: 'TensorPass 在完成前关闭了。请再次点按“使用 TensorPass”以完成。',
-    wallet_stopped: 'TensorPass 已在这部手机上关闭。请打开 TensorPass，然后再试一次。',
+    wallet_stopped: 'TensorPass 在这部手机上停止了响应。请打开 TensorPass，然后再试一次。',
   },
   web: {
     plan_inactive: '你的 TensorPass 套餐未生效。请选择一个套餐以继续使用。',

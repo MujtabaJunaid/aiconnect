@@ -1,0 +1,39 @@
+# Sets or removes the label peer-approved after a review was submitted, edited or dismissed. The review event of
+# peer-review.yml gives a read only token on a pull request from a fork, so this workflow runs once that run ends,
+# with the repository's token, which is how GitHub's docs split a workflow that writes to a fork's pull request.
+# It takes nothing from the run that started it except its head commit, which GitHub sets, and finds the open pull
+# request at that commit. It checks out the default branch's .github/scripts alone and reads the pull request and
+# its reviews from the API, so it never runs the pull request's code. workflow_run needs no Actions policy.
+name: Peer review label
+
+on:
+  workflow_run:
+    workflows: [Peer review]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  label:
+    if: github.event.workflow_run.event == 'pull_request_review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    concurrency:
+      group: peer-review-label-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Set the label from the reviews of the head commit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node .github/scripts/peerReviewRun.mjs
