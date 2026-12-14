@@ -162,6 +162,28 @@ test('a function response carries the images of its parts after its response, an
   });
 });
 
+test('a function response with an error reads as a failed tool\'s result, as Gemini reads its error key', () => {
+  const resultOf = (functionResponse: Record<string, unknown>) => geminiContents.read({
+    contents: [
+      ...QUESTION,
+      { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'cover', args: {} } }] },
+      { role: 'user', parts: [{ functionResponse: { id: 'c1', name: 'cover', ...functionResponse } }] },
+    ],
+  }, URL_GENERATE).request.messages.at(-1)?.content;
+  assert.equal(resultOf({ response: { name: 'cover', error: 'No such cover' } }),
+    'Tool error: {"name":"cover","error":"No such cover"}');
+  // Google's Gen AI SDK sends an MCP tool's failed result as the error.
+  const failure = { error: { content: [{ type: 'text', text: 'No such cover' }], isError: true } };
+  assert.equal(resultOf({ response: failure }), `Tool error: ${JSON.stringify(failure)}`);
+  for (const error of [null, '', false]) {
+    assert.equal(resultOf({ response: { title: 'Dune', error } }), JSON.stringify({ title: 'Dune', error }));
+  }
+  const image = { inlineData: { mimeType: 'image/png', data: 'iVBO' } };
+  assert.deepEqual(resultOf({ response: { error: 'Blurred' }, parts: [image] }), [
+    { type: 'text', text: 'Tool error: {"error":"Blurred"}' }, { type: 'image', url: 'data:image/png;base64,iVBO' },
+  ]);
+});
+
 test('an image or audio answer is refused with a 400, since the wallet answers in text only', () => {
   for (const modality of ['IMAGE', 'AUDIO']) {
     const generationConfig = { responseModalities: ['TEXT', modality] };
@@ -183,4 +205,36 @@ test('an error has Google\'s shape and status, and a stream reports it as an eve
   assert.deepEqual(geminiContents.streamError?.(unknown), {
     data: { error: { code: 502, message: 'The answer stopped', status: 'INTERNAL' } },
   });
+});
+
+test('the parts of the system instruction reach the model as paragraphs, so instructions do not run together', () => {
+  const { request } = geminiContents.read({
+    systemInstruction: { parts: [{ text: 'Answer in French.' }, { text: 'Keep it under 20 words.' }] },
+    contents: QUESTION,
+  }, URL_GENERATE);
+  assert.deepEqual(request.messages[0], { role: 'system', content: 'Answer in French.\n\nKeep it under 20 words.' });
+});
+
+test('consecutive model contents are one answer, as a chat keeps a streamed answer in one content per chunk', () => {
+  const { request } = geminiContents.read({
+    contents: [
+      ...QUESTION,
+      { role: 'model', parts: [{ text: 'Let me ' }] },
+      { role: 'model', parts: [{ text: 'look.' }] },
+      { role: 'model', parts: [{ functionCall: { name: 'search', args: { genre: 'novel' } } }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'search', response: { title: 'Dune' } } }] },
+      { role: 'model', parts: [{ text: 'Dune.' }] },
+      { role: 'model', parts: [{ text: '' }] },
+    ],
+  }, URL_GENERATE);
+  assert.deepEqual(request.messages, [
+    { role: 'user', content: 'Find me a book' },
+    {
+      role: 'assistant',
+      content: 'Let me look.',
+      toolCalls: [{ id: 'call_1', name: 'search', arguments: { genre: 'novel' } }],
+    },
+    { role: 'tool', toolCallId: 'call_1', name: 'search', content: '{"title":"Dune"}' },
+    { role: 'assistant', content: 'Dune.' },
+  ]);
 });

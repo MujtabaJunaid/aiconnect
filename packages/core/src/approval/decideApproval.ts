@@ -18,11 +18,19 @@ export interface ApprovalQuestion {
   approvedKinds: ReadonlySet<string>;
 }
 
-const EFFECT_VERDICTS: Record<ApprovalEffect, ApprovalDecision['verdict']> = {
+type SingleEffect = Extract<ApprovalEffect, string>;
+
+const EFFECT_VERDICTS: Record<SingleEffect, ApprovalDecision['verdict']> = {
   allow: 'run',
   ask: 'ask',
   deny: 'deny',
+  verify: 'verify',
+  cosign: 'cosign',
 };
+
+function verdictOfEffect(effect: ApprovalEffect): ApprovalDecision['verdict'] {
+  return typeof effect === 'string' ? EFFECT_VERDICTS[effect] : 'verifyAndCosign';
+}
 
 const MODE_VERDICTS: Record<ApprovalMode, ApprovalDecision['verdict']> = {
   ask: 'ask',
@@ -66,7 +74,7 @@ export function decideApproval({ call, tool, policy, approvedKinds }: ApprovalQu
   }
   const rule = matchingRule(policy.rules, call);
   if (rule) {
-    return { verdict: EFFECT_VERDICTS[rule.effect], reason: 'rule' };
+    return { verdict: verdictOfEffect(rule.effect), reason: 'rule' };
   }
   if (approvedKinds.has(call.name)) {
     return { verdict: 'run', reason: 'kind' };

@@ -1,6 +1,6 @@
-// Unit tests of the Anthropic Messages protocol on its own: the tool choices the wallet refuses, the images of a tool
-// result, and the errors in Anthropic's shape. The SDKs that speak the protocol are tested through the fetch in
-// sdkCompatibility.test.ts and sdkToolImages.test.ts.
+// Unit tests of the Anthropic Messages protocol on its own: the tool choices the wallet refuses, the system messages
+// among the messages, the images of a tool result, and the errors in Anthropic's shape. The SDKs that speak the
+// protocol are tested through the fetch in sdkCompatibility.test.ts and sdkToolImages.test.ts.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -25,6 +25,28 @@ test('a tool choice Anthropic would refuse is refused with a 400, where it read 
     const refusal = { name: 'WalletRequestError', status: 400, message: `AI Wallet does not take ${what}` };
     assert.throws(() => read({ messages: QUESTION, tool_choice: toolChoice }), refusal, JSON.stringify(toolChoice));
   }
+});
+
+test('a system message among the messages gives instructions at its place, where it read as the visitor\'s', () => {
+  const signedIn = 'The visitor is signed in. Never quote member prices.';
+  const conversation = (system: Record<string, unknown>) => read({
+    messages: [...QUESTION, { role: 'assistant', content: 'Sunny.' }, { role: 'system', ...system }, ...QUESTION],
+  }).request.messages;
+  const before = [{ role: 'user', content: 'Weather in Paris?' }, { role: 'assistant', content: 'Sunny.' }];
+  const after = [{ role: 'user', content: 'Weather in Paris?' }];
+  const instructions = [...before, { role: 'system', content: signedIn }, ...after];
+  assert.deepEqual(conversation({ content: signedIn }), instructions);
+  assert.deepEqual(conversation({ content: [{ type: 'text', text: signedIn }] }), instructions);
+  assert.deepEqual(conversation({ content: [], output_config: { effort: 'low' } }), [...before, ...after]);
+  const blocks = [{ type: 'text', text: 'Signed in.' }, { type: 'text', text: 'Never quote member prices.' }];
+  assert.deepEqual(conversation({ content: blocks })[2], {
+    role: 'system', content: 'Signed in.\n\nNever quote member prices.',
+  });
+  // A turn scoped instruction no longer reaches the model once the visitor spoke again, as Anthropic clears it.
+  assert.deepEqual(conversation({ content: signedIn, clear_at: 'next_user_message' }), [...before, ...after]);
+  const turnScoped = { role: 'system', content: signedIn, clear_at: 'next_user_message' };
+  const current = read({ messages: [...QUESTION, turnScoped] });
+  assert.deepEqual(current.request.messages, [...after, { role: 'system', content: signedIn }]);
 });
 
 test('an error has Anthropic\'s shape and type for its status, and a stream reports it as an error event', () => {
@@ -110,5 +132,19 @@ test('a tool result\'s text blocks reach the model a block to a line, as the SDK
       { type: 'text', text: 'Tool error: open orders: 42\nclosed orders: 17' },
       { type: 'image', url: 'data:image/png;base64,iVBO' },
     ],
+  });
+});
+
+test('the text blocks of the system prompt reach the model as paragraphs, so instructions do not run together', () => {
+  const { request } = read({
+    max_tokens: 50,
+    system: [
+      { type: 'text', text: 'You are the bookshop assistant.' },
+      { type: 'text', text: 'Catalog: Dune, 12 EUR', cache_control: { type: 'ephemeral' } },
+    ],
+    messages: QUESTION,
+  });
+  assert.deepEqual(request.messages[0], {
+    role: 'system', content: 'You are the bookshop assistant.\n\nCatalog: Dune, 12 EUR',
   });
 });

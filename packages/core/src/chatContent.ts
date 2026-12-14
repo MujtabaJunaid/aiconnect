@@ -33,6 +33,12 @@ export function textOf(content: string | ContentPart[]): string {
     .join('');
 }
 
+// The site's instructions given as several text blocks, each a paragraph of its own, as the AI SDK's Google provider
+// joins them for a model that takes no system instruction. Joined with nothing, two instructions read as one sentence.
+export function instructionsText(parts: ContentPart[]): string {
+  return parts.flatMap((part) => (part.type === 'text' && part.text ? [part.text] : [])).join('\n\n');
+}
+
 // Whether a charset label names UTF-8, among the labels TextDecoder knows, such as `utf8`.
 function isUtf8(label: string): boolean {
   try {

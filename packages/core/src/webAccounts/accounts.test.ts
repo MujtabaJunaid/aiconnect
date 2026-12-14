@@ -249,6 +249,58 @@ test('a TensorPass account without a plan reads the plans and the billing page w
   assert.ok(gateway.calls.every((call) => call.headers.get('authorization') === 'Bearer tpp-1'));
 });
 
+test('a plan call or a code exchange the page cannot send says the gateway could not be reached', async () => {
+  const fetch: HttpFetch = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const store = new WebAccountStore(null);
+  store.save({ account: 'tensorpass', accessToken: 'tpp-1', refreshToken: 'tpr-1', expiresAt: Date.now() + 600_000 });
+  const account = tensorPassAccount({ ...PLAN, fetch });
+  const access = account.plan!(store, () => assert.fail('signed out'));
+  const unreachable = { status: 502, code: 'provider_unreachable', message: 'TensorPass: Failed to fetch' };
+  await assert.rejects(access.subscription(), unreachable);
+  await assert.rejects(access.billingPage('pro'), unreachable);
+  await assert.rejects(account.exchange({ code: 'x', verifier: 'v', redirectUri: 'r' }), unreachable);
+});
+
+test('a code exchange the page stopped keeps its abort', async () => {
+  const stop = new AbortController();
+  const fetch: HttpFetch = async () => {
+    stop.abort();
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  };
+  await assert.rejects(tensorPassAccount({ ...PLAN, fetch }).exchange({
+    code: 'x', verifier: 'v', redirectUri: 'r', signal: stop.signal,
+  }), { name: 'AbortError' });
+});
+
+test('a plan reply with no status or no list of plans fails with provider_down', async () => {
+  const store = new WebAccountStore(null);
+  store.save({ account: 'tensorpass', accessToken: 'tpp-1', refreshToken: 'tpr-1', expiresAt: Date.now() + 600_000 });
+  for (const body of ['null', '{}', '{"status":"none","plans":null}', '{"plans":[]}']) {
+    const fetch = played(() => new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const access = tensorPassAccount({ ...PLAN, fetch: fetch.fetch }).plan!(store, () => undefined);
+    await assert.rejects(access.subscription(), {
+      name: 'WalletRequestError', status: 502, code: 'provider_down', message: 'TensorPass: the plan sent no plans',
+    });
+  }
+});
+
+test('a plan reply whose body is not a JSON object fails with a wallet error', async () => {
+  const store = new WebAccountStore(null);
+  store.save({ account: 'tensorpass', accessToken: 'tpp-1', refreshToken: 'tpr-1', expiresAt: Date.now() + 600_000 });
+  const planOf = (answer: () => Response) =>
+    tensorPassAccount({ ...PLAN, fetch: played(answer).fetch }).plan!(store, () => undefined);
+  for (const body of ['null', '42', '"down"', '[]']) {
+    const failed = planOf(() => new Response(body, { status: 500, headers: { 'Content-Type': 'application/json' } }));
+    await assert.rejects(failed.subscription(),
+      { name: 'WalletRequestError', status: 500, code: 'provider_down', message: 'TensorPass: the plan answered 500' });
+    const empty = planOf(() => new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    await assert.rejects(empty.billingPage('pro'),
+      { status: 502, code: 'provider_down', message: 'TensorPass: the plan sent no billing page' });
+  }
+});
+
 test('a developer\'s devId goes with the sign in and in a header on every call to the gateway', async () => {
   const devId = 'CkGjwUJL7S9F2FYyvFnh1ShgznwmoafdqD2BXZMzNnca';
   const gateway = played((call) => (call.url.endsWith('/_plan/web/subscription')

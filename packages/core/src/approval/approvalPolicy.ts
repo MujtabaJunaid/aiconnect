@@ -8,9 +8,16 @@ import type { ToolCall, ToolDefinition } from '../types.ts';
 
 export type ApprovalMode = 'ask' | 'auto' | 'trust';
 
-// What a rule does with the calls it matches. `ask` shows a card in every mode, Trust and Auto included, and `deny`
-// refuses the call in every mode.
-export type ApprovalEffect = 'allow' | 'ask' | 'deny';
+// What a rule does with the calls it matches. `ask`, `verify` and `cosign` hold a call back in every mode, Trust and
+// Auto included, and `deny` refuses the call in every mode. A rule may ask for both `verify` and `cosign` on one call.
+export type ApprovalEffect =
+  | 'allow'
+  | 'ask'
+  | 'deny'
+  | 'verify'
+  | 'cosign'
+  | readonly ['verify', 'cosign']
+  | readonly ['cosign', 'verify'];
 
 export interface ApprovalRule {
   // The tool's name, a name where `*` stands for any characters such as `delete_*`, or a regular expression.
@@ -26,7 +33,8 @@ export interface ApprovalPolicy {
   mode?: ApprovalMode;
   // The site's rules, read in order: the first one that matches a call settles it.
   rules?: ApprovalRule[];
-  // How long a card waits for the visitor before the call counts as declined, 10 minutes when left out.
+  // How long a card waits for the visitor before the call counts as declined, 10 minutes when left out. A number of
+  // milliseconds above 0, or Infinity for a card that waits until the visitor answers or stops.
   timeoutMs?: number;
 }
 
@@ -37,9 +45,10 @@ export type ApprovalSetting = ApprovalMode | ApprovalPolicy;
 // for the conversation, the tool's read only annotation, the mode, or a tool the model was not offered.
 export type ApprovalReason = 'rule' | 'kind' | 'readOnly' | 'mode' | 'notOffered';
 
-// What the conversation does with one call: run it, show a card, ask the classifier, or refuse it.
+// What the conversation does with one call: run it, show a card, ask the classifier, refuse it, or require a second
+// factor, a second person, or both.
 export interface ApprovalDecision {
-  verdict: 'run' | 'ask' | 'classify' | 'deny';
+  verdict: 'run' | 'ask' | 'classify' | 'deny' | 'verify' | 'cosign' | 'verifyAndCosign';
   reason: ApprovalReason;
 }
 
@@ -71,6 +80,15 @@ export interface ApprovalUpdate {
 
 export const DEFAULT_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 
+// Refuses a policy whose delay no card can keep, such as 0, a negative number or NaN, where the site sets it.
+export function checkApprovalPolicy(policy: ApprovalPolicy): ApprovalPolicy {
+  const { timeoutMs } = policy;
+  if (timeoutMs !== undefined && !(timeoutMs > 0)) {
+    throw new RangeError(`An approval card's timeoutMs must be above 0, or Infinity, and was ${String(timeoutMs)}`);
+  }
+  return policy;
+}
+
 export function approvalPolicyOf(setting: ApprovalSetting): ApprovalPolicy {
-  return typeof setting === 'string' ? { mode: setting } : setting;
+  return checkApprovalPolicy(typeof setting === 'string' ? { mode: setting } : setting);
 }

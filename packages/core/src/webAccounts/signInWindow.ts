@@ -88,9 +88,18 @@ export function withAnswer(address: string, answer: SignInResult): string {
   return url.toString();
 }
 
-// Opened empty during the click, so the browser lets it open; null where the browser blocks it.
+// Opened empty during the click, so the browser lets it open; null where the browser blocks it. Android's
+// WebView opens no window unless its app supports several (`WebSettings.setSupportMultipleWindows`, off by
+// default): `window.open` returns the page's own window there and starts taking the page to
+// `about:blank#blocked`. `stop` cancels that navigation, and the page itself goes to the sign in, as it does
+// where the popup is blocked.
 export function openSignInWindow(): Window | null {
-  return window.open('', WINDOW_NAME, WINDOW_FEATURES);
+  const opened = window.open('', WINDOW_NAME, WINDOW_FEATURES);
+  if (opened !== window) {
+    return opened;
+  }
+  window.stop();
+  return null;
 }
 
 export interface WindowMark {

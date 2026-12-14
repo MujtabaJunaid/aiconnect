@@ -68,6 +68,55 @@ test('a `when` that throws holds the call back and never lets it through', () =>
   assert.equal(decide({ mode: 'ask', rules: [{ tool: 'place_order', when: broken, effect: 'allow' }] }).verdict, 'ask');
 });
 
+test('verify and cosign rules settle a call before the mode, and Auto and Trust never bypass them', () => {
+  for (const effect of ['verify', 'cosign'] as const) {
+    for (const mode of ['ask', 'auto', 'trust'] as const) {
+      const rules = [{ tool: 'place_order', effect }];
+      assert.deepEqual(decide({ mode, rules }), { verdict: effect, reason: 'rule' }, `${effect} in ${mode}`);
+      assert.deepEqual(
+        decide({ mode, rules }, ORDER, ['place_order']),
+        { verdict: effect, reason: 'rule' },
+        `${effect} is not skipped by an approved kind`,
+      );
+      assert.deepEqual(
+        decide({ mode, rules: [{ tool: 'search_books', effect }] }, SEARCH),
+        { verdict: effect, reason: 'rule' },
+        `${effect} is not skipped by readOnlyHint`,
+      );
+    }
+  }
+});
+
+test('a rule may ask for both verify and cosign on one call, and Auto and Trust never bypass it', () => {
+  for (const effect of [['verify', 'cosign'], ['cosign', 'verify']] as const) {
+    for (const mode of ['ask', 'auto', 'trust'] as const) {
+      assert.deepEqual(
+        decide({ mode, rules: [{ tool: 'place_order', effect }] }),
+        { verdict: 'verifyAndCosign', reason: 'rule' },
+        `${effect.join('+')} in ${mode}`,
+      );
+    }
+  }
+});
+
+test('a `when` that throws holds back verify, cosign and combined rules', () => {
+  const broken = () => {
+    throw new Error('amount is missing');
+  };
+  assert.equal(
+    decide({ mode: 'trust', rules: [{ tool: 'place_order', when: broken, effect: 'verify' }] }).verdict,
+    'verify',
+  );
+  assert.equal(
+    decide({ mode: 'trust', rules: [{ tool: 'place_order', when: broken, effect: 'cosign' }] }).verdict,
+    'cosign',
+  );
+  assert.equal(
+    decide({ mode: 'trust', rules: [{ tool: 'place_order', when: broken, effect: ['verify', 'cosign'] }] }).verdict,
+    'verifyAndCosign',
+  );
+});
+
 test('a kind the visitor approved for the conversation runs, after the rules and before the mode', () => {
   assert.deepEqual(decide({ mode: 'ask' }, ORDER, ['place_order']), { verdict: 'run', reason: 'kind' });
   assert.deepEqual(decide({ mode: 'auto' }, ORDER, ['place_order']), { verdict: 'run', reason: 'kind' });

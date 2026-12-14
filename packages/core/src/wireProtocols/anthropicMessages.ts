@@ -3,14 +3,15 @@
 // content block per text and per tool call, then `message_delta` with the stop reason and the
 // usage. `message_start` names the model of the account that answers, which the wallet tells
 // before the first text, and counts nothing yet, since the wallet reports usage once the answer ends. A tool result
-// carries its text and its images.
+// carries its text and its images. A system message among the messages keeps the site's instructions at its place,
+// and one marked `clear_at: next_user_message` is left out once a user message follows it, as Anthropic reads it.
 // HONOURED lists the top level fields the reader takes into the request, the output format with a check of its value.
 // IGNORED lists the fields it leaves out: those that change neither the shape nor the content of the answer, and
 // `thinking` and `top_k`, which tune how the model reasons and samples with settings the wallet's chat format has no
 // place for. The `effort` inside `output_config` is left out for the same reason. Any other field gets a 400 that
 // names it, a field Anthropic adds later too, until someone adds it to one of the lists.
 
-import { dataUrl, encodeBase64Text, textOf } from '../chatContent.ts';
+import { dataUrl, encodeBase64Text, instructionsText, textOf } from '../chatContent.ts';
 import type {
   ChatMessage, ChatResponse, ContentPart, FinishReason, JsonSchema, ResponseFormat, ToolCall, ToolChoice,
   ToolDefinition, ToolResultPart, Usage,
@@ -40,8 +41,9 @@ interface WireBlock {
 }
 
 interface WireMessage {
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   content: string | WireBlock[];
+  clear_at?: string;
 }
 
 interface WireTool {
@@ -176,12 +178,31 @@ function readAssistant(blocks: WireBlock[], names: Map<string, string>): ChatMes
   return { role: 'assistant', content, ...(toolCalls.length ? { toolCalls } : {}) };
 }
 
+function readMessage(message: WireMessage, names: Map<string, string>): ChatMessage[] {
+  switch (message.role) {
+    case 'assistant':
+      return [readAssistant(blocksOf(message.content), names)];
+    case 'system': {
+      // The AI SDK's anthropic() sends each system message after the first here; one setting only effort is empty.
+      const instructions = instructionsText(blocksOf(message.content).map(partOf));
+      return instructions ? [{ role: 'system', content: instructions }] : [];
+    }
+    default:
+      return readUser(blocksOf(message.content), names);
+  }
+}
+
 function readMessages(body: MessagesBody): ChatMessage[] {
   const names = new Map<string, string>();
-  const system = textOf(blocksOf(body.system, 'system').map(partOf));
-  const conversation = objectList(body.messages, 'messages').flatMap((message) => (message.role === 'assistant'
-    ? [readAssistant(blocksOf(message.content), names)]
-    : readUser(blocksOf(message.content), names)));
+  const system = instructionsText(blocksOf(body.system, 'system').map(partOf));
+  const messages = objectList(body.messages, 'messages');
+  // Anthropic stops reading a system message marked `clear_at: next_user_message` once a user message follows it, so
+  // an instruction meant for one turn reaches the model on that turn only.
+  const lastUser = messages.findLastIndex((message) => message.role === 'user');
+  const conversation = messages.flatMap((message, index) => (
+    message.role === 'system' && message.clear_at === 'next_user_message' && index < lastUser
+      ? []
+      : readMessage(message, names)));
   return system ? [{ role: 'system', content: system }, ...conversation] : conversation;
 }
 

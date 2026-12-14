@@ -42,6 +42,10 @@
       "types": "./dist/mcpToolSource.d.ts",
       "default": "./dist/mcpToolSource.js"
     },
+    "./approval-token": {
+      "types": "./dist/approvalToken.d.ts",
+      "default": "./dist/approvalToken.js"
+    },
     "./attachments": {
       "types": "./dist/attachments/index.d.ts",
       "default": "./dist/attachments/index.js"
@@ -65,7 +69,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo tsconfig.cli.tsbuildinfo && tsc -b tsconfig.json tsconfig.cli.json"
+    "build": "node ../../scripts/rm.mjs dist tsconfig.tsbuildinfo tsconfig.cli.tsbuildinfo tsconfig.approval-token.tsbuildinfo && tsc -b tsconfig.json tsconfig.cli.json tsconfig.approval-token.json"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

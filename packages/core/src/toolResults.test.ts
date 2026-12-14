@@ -216,3 +216,27 @@ test('a tool image whose URL is no readable data: URL and no https address stays
   ]);
   assert.equal(toolResultStandIn([script]), '{"content":[{"type":"image","data":"not included"}]}');
 });
+
+test('a cached cover counts each time a tool returns it, keeping the newest occurrences', async () => {
+  const cover: ImagePart = { type: 'image', url: 'https://example.org/cover.png' };
+  const session = scriptedSession();
+  const tools = coverTool(Array.from({ length: TOOL_IMAGE_LIMITS.images + 1 }, () => cover));
+  await runConversation({
+    session, tools, toolImages: true, messages: [{ role: 'user', content: 'Show the covers' }],
+  });
+  const result = session.requests[1].messages.at(-1) as ToolMessage;
+  const parts = result.content as ToolResultPart[];
+  assert.equal(parts.filter((part) => part.type === 'image').length, TOOL_IMAGE_LIMITS.images);
+  assert.equal(parts[0].type, 'text');
+  assert.deepEqual(parts.slice(1), Array.from({ length: TOOL_IMAGE_LIMITS.images }, () => cover));
+});
+
+test('the same image in separate tool messages costs its bytes each time', () => {
+  const image: ImagePart = {
+    type: 'image', url: 'data:image/webp;base64,' + 'A'.repeat(TOOL_IMAGE_LIMITS.bytes / 2),
+  };
+  const messages = ['first', 'second', 'third'].map((id) => toolMessage(id, [image]));
+  const [oldest, ...newer] = toolResultsForModel(messages, true) as ToolMessage[];
+  assert.equal(typeof oldest.content, 'string');
+  assert.deepEqual(newer, messages.slice(1));
+});

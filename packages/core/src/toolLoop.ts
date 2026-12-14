@@ -19,6 +19,7 @@ import { DENIED, gateToolCall, memoryOf } from './approval/approvalGate.ts';
 import type { ConversationApproval } from './approval/approvalGate.ts';
 import { withApprovalInstructions } from './approval/approvalInstructions.ts';
 import { noteApproval } from './approval/approvalMemory.ts';
+import { checkApprovalPolicy } from './approval/approvalPolicy.ts';
 import type { ApprovalMemory } from './approval/approvalMemory.ts';
 import { GuardStop } from './guards/chatGuard.ts';
 import type { ChatGuard } from './guards/chatGuard.ts';
@@ -124,6 +125,9 @@ function watchStream(guard: ChatGuard, onText: ConversationHooks['onText'], cut:
 // when the stream trips a guard.
 function startRun(options: ConversationOptions): ConversationRun {
   const { guard, approval } = options;
+  if (approval) {
+    checkApprovalPolicy(approval.policy);
+  }
   const history = approval ? withApprovalInstructions(options.messages) : options.messages;
   const approvalMemory = approval ? memoryOf(approval) : undefined;
   if (!guard) {

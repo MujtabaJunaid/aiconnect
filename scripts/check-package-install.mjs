@@ -31,6 +31,15 @@ try {
     import { Composer, PartsProvider } from '@tensorpass/aiconnect-react/parts';
     await import('@tensorpass/aiconnect/guards');
     await import('@tensorpass/aiconnect/callback');
+    const { issueApprovalToken, verifyApprovalToken, MemoryApprovalTokenStore } =
+      await import('@tensorpass/aiconnect/approval-token');
+    const approvalKey = 'smoke-test-key';
+    const approvalCall = { toolName: 'smoke', arguments: { a: 1 }, visitorId: 'visitor' };
+    const approvalToken = issueApprovalToken({ ...approvalCall, expiresAt: Date.now() + 60_000 }, approvalKey);
+    const approved = await verifyApprovalToken(approvalToken, approvalCall, {
+      key: approvalKey, store: new MemoryApprovalTokenStore(),
+    });
+    assert.equal(approved.toolName, 'smoke');
     const { LOCAL_CONNECT_SOURCES, LOCAL_PORTS } = await import('@tensorpass/aiconnect/local-connection');
     assert.deepEqual(LOCAL_CONNECT_SOURCES, LOCAL_PORTS.map((port) => 'ws://127.0.0.1:' + port));
     await import('@tensorpass/aiconnect-design/brand-mark');

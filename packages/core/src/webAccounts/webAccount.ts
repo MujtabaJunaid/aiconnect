@@ -52,9 +52,11 @@ export interface WebAccountContext {
   fetch?: HttpFetch;
 }
 
-// A reply's JSON body, or an empty object for a body that is not JSON.
+// A reply's JSON body, or an empty object for a body that is not a JSON object, such as `null`, a number or
+// an array, so callers can read its fields without checking for one.
 export async function jsonOf(response: Response): Promise<Record<string, unknown>> {
-  return await response.json().catch(() => ({})) as Record<string, unknown>;
+  const body: unknown = await response.json().catch(() => ({}));
+  return typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {};
 }
 
 // The reason a token endpoint gives, OAuth's `error_description` or the gateway's `error.message`.

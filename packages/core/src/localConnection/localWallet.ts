@@ -103,10 +103,14 @@ export class LocalWallet {
       entry.onEvent?.(reply as RequestEvent);
       return;
     }
-    this.waiting.delete(id);
+    // Only a result or an error ends the request. An event of a kind this page does not know, such as one a newer
+    // app adds, is skipped: had it ended the request, the request would wait forever, since no later result and
+    // no closed socket would reach it.
     if (reply.kind === 'result') {
+      this.waiting.delete(id);
       entry.resolve(reply.result);
     } else if (reply.kind === 'error') {
+      this.waiting.delete(id);
       const code = isFailureCode(reply.code) ? reply.code : undefined;
       entry.reject(new WalletRequestError(reply.message, reply.status, reply.reason, code));
     }

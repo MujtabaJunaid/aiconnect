@@ -72,11 +72,27 @@ async function refusalOf(config: WebSessionConfig, response: Response): Promise<
 // The status of a provider the page could not reach.
 const UNREACHABLE_STATUS = 502;
 
-// The failure of a call the page could not send, as on a network failure: a chat call, or the renewal of a
-// TensorPass plan token (tensorPassAccount.ts).
-export function unreachable(providerName: string, failure: unknown): WalletRequestError {
+// The failure of a call the page could not send, as on a network failure.
+function unreachable(providerName: string, failure: unknown): WalletRequestError {
   const message = failure instanceof Error ? failure.message : String(failure);
   return new WalletRequestError(`${providerName}: ${message}`, UNREACHABLE_STATUS, undefined, 'provider_unreachable');
+}
+
+// The fetch of every call the page makes to a provider: a chat call, and for TensorPass the code exchange, the
+// renewal, the plan and the revocation (tensorPassAccount.ts). A call that reaches no provider, as on a network
+// failure, fails with the provider's name and the code `provider_unreachable`; a call the page stopped keeps
+// its abort.
+export function reaching(providerName: string, send: HttpFetch): HttpFetch {
+  return async (input, init) => {
+    try {
+      return await send(input, init);
+    } catch (failure) {
+      if (init.signal?.aborted) {
+        throw failure;
+      }
+      throw unreachable(providerName, failure);
+    }
+  };
 }
 
 // The header that carries a credential to its provider: an OpenRouter key or a TensorPass plan token.
@@ -87,24 +103,13 @@ export function bearerOf(credential: WebCredential | null): Record<string, strin
   return { Authorization: `Bearer ${credential.account === 'openrouter' ? credential.key : credential.accessToken}` };
 }
 
-// A call that reaches no provider, as on a network failure, fails with its code; a call the page stopped
-// keeps its abort.
-async function send(
-  config: WebSessionConfig, headers: Record<string, string>, request: ChatRequest,
-): Promise<Response> {
-  try {
-    return await (config.fetch ?? fetch)(config.endpoint, {
-      method: 'POST',
-      signal: request.signal,
-      headers: { 'Content-Type': 'application/json', ...config.headers, ...headers },
-      body: JSON.stringify(requestBody(config.model, request)),
-    });
-  } catch (failure) {
-    if (request.signal?.aborted) {
-      throw failure;
-    }
-    throw unreachable(config.providerName, failure);
-  }
+function send(config: WebSessionConfig, headers: Record<string, string>, request: ChatRequest): Promise<Response> {
+  return reaching(config.providerName, config.fetch ?? fetch)(config.endpoint, {
+    method: 'POST',
+    signal: request.signal,
+    headers: { 'Content-Type': 'application/json', ...config.headers, ...headers },
+    body: JSON.stringify(requestBody(config.model, request)),
+  });
 }
 
 async function answered(config: WebSessionConfig, request: ChatRequest): Promise<Response> {

@@ -37,6 +37,7 @@ export interface PlanAccess {
 
 export interface PlanAccessConfig {
   gateway: string;
+  // A fetch that fails with `provider_unreachable` when the gateway cannot be reached (`reaching`).
   send: HttpFetch;
   // The headers of the current web token, renewed when it is close to its end.
   bearer: () => Promise<Record<string, string>>;
@@ -54,11 +55,19 @@ async function answerOf(response: Response): Promise<Record<string, unknown>> {
   return body;
 }
 
+// A reply of the gateway that lacks a part the plans card reads, such as `null` or `{}` answered with 200.
+function incomplete(part: string): WalletRequestError {
+  return new WalletRequestError(`${NAME}: the plan sent no ${part}`, 502, undefined, 'provider_down');
+}
+
 export function planAccess({ gateway, send, bearer }: PlanAccessConfig): PlanAccess {
   return {
     async subscription() {
-      const response = await send(`${gateway}/_plan/web/subscription`, { headers: await bearer() });
-      return await answerOf(response) as unknown as PlanSubscription;
+      const answer = await answerOf(await send(`${gateway}/_plan/web/subscription`, { headers: await bearer() }));
+      if (typeof answer.status !== 'string' || !Array.isArray(answer.plans)) {
+        throw incomplete('plans');
+      }
+      return answer as unknown as PlanSubscription;
     },
     async billingPage(plan) {
       const response = await send(`${gateway}/_plan/web/billing-page`, {
@@ -68,7 +77,7 @@ export function planAccess({ gateway, send, bearer }: PlanAccessConfig): PlanAcc
       });
       const { url } = await answerOf(response);
       if (typeof url !== 'string') {
-        throw new WalletRequestError(`${NAME}: the plan sent no billing page`, 502, undefined, 'provider_down');
+        throw incomplete('billing page');
       }
       return url;
     },

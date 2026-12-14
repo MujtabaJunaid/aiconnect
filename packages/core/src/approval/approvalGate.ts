@@ -41,6 +41,8 @@ export interface GateContext {
 }
 
 const MINUTE = 60_000;
+// Node.js and browsers keep a `setTimeout` delay in a 32-bit signed integer; any larger value overflows to 1 ms.
+const MAX_TIMER_MS = 2_147_483_647;
 
 export const DENIED = toolError('this site does not allow this action, so it did not run');
 export const DECLINED = toolError(
@@ -69,16 +71,57 @@ function policyNow({ policy }: ConversationApproval, memory: ApprovalMemory): Ap
   return policy.mode === 'auto' && memory.fellBack ? { ...policy, mode: 'ask' } : policy;
 }
 
+// Resolves to `'expired'` after `delayMs`, chaining timers when the delay exceeds `MAX_TIMER_MS`.
+function scheduleExpiry(delayMs: number): { promise: Promise<'expired'>; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelled = false;
+  let remaining = delayMs;
+
+  const promise = new Promise<'expired'>((resolve) => {
+    const step = () => {
+      if (cancelled) {
+        return;
+      }
+      const chunk = Math.min(remaining, MAX_TIMER_MS);
+      remaining -= chunk;
+      timer = setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        if (remaining > 0) {
+          step();
+          return;
+        }
+        resolve('expired');
+      }, chunk);
+    };
+    step();
+  });
+
+  const cancel = () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+
+  return { promise, cancel };
+}
+
+// `Infinity` and finite delays of 2^84 ms or more cannot shrink by `MAX_TIMER_MS` in IEEE 754 doubles, so they wait
+// without a timer. The policy holds no other delay that is not above 0 (checkApprovalPolicy).
+function neverExpires(timeoutMs: number): boolean {
+  return timeoutMs - MAX_TIMER_MS === timeoutMs;
+}
+
 // The visitor's answer, `expired` once the delay passes, or Stop's reason as soon as the visitor stops.
 async function answerWithin(answer: Promise<ApprovalAnswer>, timeoutMs: number, signal?: AbortSignal) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expiry = new Promise<'expired'>((resolve) => {
-    timer = setTimeout(() => resolve('expired'), timeoutMs);
-  });
+  if (signal?.aborted || neverExpires(timeoutMs)) {
+    return untilStopped(answer, signal);
+  }
+  const expiry = scheduleExpiry(timeoutMs);
   try {
-    return await untilStopped(Promise.race([answer, expiry]), signal);
+    return await untilStopped(Promise.race([answer, expiry.promise]), signal);
   } finally {
-    clearTimeout(timer);
+    expiry.cancel();
   }
 }
 
@@ -120,16 +163,25 @@ export async function gateToolCall(context: GateContext, call: ToolCall): Promis
   const tool = context.offered.find((definition) => definition.name === call.name);
   const policy = policyNow(context.approval, memory);
   const decision = decideApproval({ call, tool, policy, approvedKinds: memory.approvedKinds });
-  if (decision.verdict === 'run') {
-    return null;
-  }
-  if (decision.verdict === 'deny' || !tool) {
+  if (!tool) {
     return DENIED;
   }
-  if (decision.verdict === 'classify') {
-    return classify(context, call, tool);
+  switch (decision.verdict) {
+    case 'run':
+      return null;
+    case 'deny':
+      return DENIED;
+    case 'classify':
+      return classify(context, call, tool);
+    case 'ask': {
+      const reason = decision.reason === 'rule' ? 'rule' : 'mode';
+      const fellBack = reason === 'mode' && memory.fellBack;
+      return askVisitor(context, { call, tool, reason, fellBack, signal: context.signal });
+    }
+    // Second factor and cosign flows land in later issues; fail closed until they are wired into the gate.
+    case 'verify':
+    case 'cosign':
+    case 'verifyAndCosign':
+      return DENIED;
   }
-  const reason = decision.reason === 'rule' ? 'rule' : 'mode';
-  const fellBack = reason === 'mode' && memory.fellBack;
-  return askVisitor(context, { call, tool, reason, fellBack, signal: context.signal });
 }

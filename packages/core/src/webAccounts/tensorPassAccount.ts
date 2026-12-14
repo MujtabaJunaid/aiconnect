@@ -19,7 +19,7 @@ import type { WalletFailureCode } from '../failures.ts';
 import { WalletRequestError } from '../walletProvider.ts';
 import type { SignedOut, WebAccount, WebAccountContext } from './webAccount.ts';
 import { jsonOf, replyMessage, WEB_ACCOUNT_NAMES } from './webAccount.ts';
-import { bearerOf, unreachable, webSession } from './openAiCompatibleSession.ts';
+import { bearerOf, reaching, webSession } from './openAiCompatibleSession.ts';
 import type { HttpFetch } from './openAiCompatibleSession.ts';
 import { planAccess } from './tensorPassPlan.ts';
 import type { TensorPassCredential, WebAccountStore } from './webAccountStore.ts';
@@ -106,15 +106,10 @@ function renewer(endpoint: TokenEndpoint, store: WebAccountStore, onSignedOut: S
     if (!held || (held.accessToken !== stale && held.expiresAt - RENEW_BEFORE_MS > Date.now())) {
       return held;
     }
-    let response: Response;
-    try {
-      response = await postForm(endpoint, '/oauth/token', {
-        grant_type: 'refresh_token', refresh_token: held.refreshToken,
-      });
-    } catch (failure) {
-      // A renewal the page could not send leaves the credential as it was, and fails as a chat call does.
-      throw unreachable(NAME, failure);
-    }
+    // A renewal the page could not send leaves the credential as it was, and fails as a chat call does.
+    const response = await postForm(endpoint, '/oauth/token', {
+      grant_type: 'refresh_token', refresh_token: held.refreshToken,
+    });
     if (response.status === 400 || response.status === 401) {
       if (replaced(store, held)) {
         return heldIn(store);
@@ -145,8 +140,9 @@ function tokenReader(endpoint: TokenEndpoint, store: WebAccountStore, onSignedOu
 }
 
 export function tensorPassAccount(options: TensorPassOptions): WebAccount {
-  // The browser's fetch called as a method of another object throws, so it is wrapped.
-  const send: HttpFetch = options.fetch ?? ((input, init) => fetch(input, init));
+  // The browser's fetch called as a method of another object throws, so it is wrapped. Every call to the
+  // gateway outside the chat goes through `send`, so one the page cannot send fails as a chat call does.
+  const send = reaching(NAME, options.fetch ?? ((input, init) => fetch(input, init)));
   const endpoint = { url: options.gateway, siteKey: options.siteKey, send };
   const devHeaders: Record<string, string> = options.devId ? { [DEV_ID_HEADER]: options.devId } : {};
   return {

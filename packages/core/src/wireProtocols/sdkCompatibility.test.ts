@@ -226,6 +226,41 @@ test('the Vercel AI SDK reads an Anthropic answer its provider counted no tokens
   assert.deepEqual(errors, []);
 });
 
+// A site's instructions given as several system messages stay apart whichever provider the AI SDK writes for, as they
+// already do through chat completions, where each is a message of its own.
+test('the Vercel AI SDK keeps a site\'s system instructions apart through anthropic() and google()', async () => {
+  const instructions = [
+    { role: 'system' as const, content: 'Answer in French.' },
+    { role: 'system' as const, content: 'Keep it under 20 words.' },
+  ];
+  const models = [
+    (fetch: typeof globalThis.fetch) => createAnthropic({ apiKey: 'aiwallet', fetch })('claude-anything'),
+    (fetch: typeof globalThis.fetch) => createGoogleGenerativeAI({ apiKey: 'aiwallet', fetch })('gemini-anything'),
+  ];
+  for (const model of models) {
+    const wallet = scriptedWallet(textReply('Bonjour'));
+    await generateText({ model: model(wallet.fetch), instructions, prompt: 'Hi', maxRetries: 0 });
+    assert.deepEqual(wallet.requests[0].messages[0], {
+      role: 'system', content: 'Answer in French.\n\nKeep it under 20 words.',
+    });
+  }
+});
+
+// The provider sends the first system message as Anthropic's `system` field, and each later one among the messages.
+test('a system message the Vercel AI SDK sends to Anthropic after the first reaches the wallet as one', async () => {
+  const wallet = scriptedWallet(textReply('Hello'));
+  const anthropic = createAnthropic({ apiKey: 'aiwallet', fetch: wallet.fetch });
+  const messages = [
+    { role: 'system' as const, content: 'You are the bookshop assistant.' },
+    { role: 'user' as const, content: 'Hi' },
+    { role: 'assistant' as const, content: 'Hello!' },
+    { role: 'system' as const, content: 'The visitor is signed in. Never quote member prices.' },
+    { role: 'user' as const, content: 'How much is Gilead?' },
+  ];
+  await generateText({ model: anthropic('claude-anything'), maxRetries: 0, allowSystemInMessages: true, messages });
+  assert.deepEqual(wallet.requests[0].messages, messages);
+});
+
 test('Google Gen AI streams content and runs a function call round trip', async () => {
   const wallet = scriptedWallet(textReply('Bonjour'), toolReply(weatherCall));
   const client = new GoogleGenAI({ apiKey: 'aiwallet', httpOptions: { fetch: wallet.fetch } });
@@ -242,6 +277,26 @@ test('Google Gen AI streams content and runs a function call round trip', async 
   assert.deepEqual(result.functionCalls?.[0].args, { city: 'Paris' });
   assert.equal(result.usageMetadata?.promptTokenCount, 12);
   assert.deepEqual(wallet.requests[1].tools, [{ name: 'weather', description: '', inputSchema: WEATHER_SCHEMA }]);
+});
+
+// A chat of the SDK keeps each streamed answer in its history and sends it with the next message, so the wallet reads
+// the whole exchange: the earlier question, then the answer as one assistant message.
+test('a Google Gen AI chat keeps a streamed answer in the history it sends with the next message', async () => {
+  const wallet = scriptedWallet(textReply('Dune costs 12 EUR.'), textReply('Yes, in stock.'));
+  const client = new GoogleGenAI({ apiKey: 'aiwallet', httpOptions: { fetch: wallet.fetch } });
+  const chat = client.chats.create({ model: 'gemini-anything' });
+  let text = '';
+  for await (const chunk of await chat.sendMessageStream({ message: 'How much is Dune?' })) {
+    text += chunk.text ?? '';
+  }
+  assert.equal(text, 'Dune costs 12 EUR.');
+  const next = await chat.sendMessage({ message: 'Is it in stock?' });
+  assert.equal(next.text, 'Yes, in stock.');
+  assert.deepEqual(wallet.requests[1].messages, [
+    { role: 'user', content: 'How much is Dune?' },
+    { role: 'assistant', content: 'Dune costs 12 EUR.' },
+    { role: 'user', content: 'Is it in stock?' },
+  ]);
 });
 
 // The stream opened with the first text, so the failure comes as an event of the stream, which the SDK raises as
@@ -392,6 +447,24 @@ test('a tool that throws in the Vercel AI SDK\'s Anthropic loop reaches the mode
   });
   await generateText({
     model: anthropic('claude-anything'), prompt: 'Weather?', tools: { weather }, stopWhen: stepCountIs(3),
+  });
+  const result = wallet.requests[1].messages.at(-1);
+  assert.equal(result?.role, 'tool');
+  assert.match(result.role === 'tool' ? result.content : '', /^Tool error: .*The weather service is down/);
+});
+
+test('a tool that throws in the Vercel AI SDK\'s Google loop reaches the model as a tool error', async () => {
+  const wallet = scriptedWallet(toolReply(weatherCall), textReply('Paris is not available'));
+  const google = createGoogleGenerativeAI({ apiKey: 'aiwallet', fetch: wallet.fetch });
+  const weather = tool({
+    description: 'Weather of a city',
+    inputSchema: jsonSchema<{ city: string }>({ type: 'object', properties: { city: { type: 'string' } } }),
+    execute: async (): Promise<string> => {
+      throw new Error('The weather service is down');
+    },
+  });
+  await generateText({
+    model: google('gemini-anything'), prompt: 'Weather?', tools: { weather }, stopWhen: stepCountIs(3),
   });
   const result = wallet.requests[1].messages.at(-1);
   assert.equal(result?.role, 'tool');

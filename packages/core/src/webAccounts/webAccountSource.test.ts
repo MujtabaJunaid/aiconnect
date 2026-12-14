@@ -193,6 +193,30 @@ test('a blocked popup signs in through the page itself, which finishes the sign 
   assert.match(activeKey?.url ?? '', /^https:\/\/openrouter\.ai\/keys\/[\da-f]{64}$/);
 });
 
+// Android's WebView opens no window unless its app supports several, which is off by default
+// (WebSettings.setSupportMultipleWindows): `window.open` returns the page's own window there, and the WebView
+// starts taking the page to about:blank#blocked.
+test('a web view that answers window.open with the page\'s own window signs in through the page itself', async () => {
+  const browser = installBrowser({ href: `${ORIGIN}/books` });
+  let stopped = 0;
+  Object.assign(window, { location, open: () => window, stop: () => (stopped += 1) });
+  const store = new WebAccountStore(mapStorage());
+  await source(store).web.signIn('openrouter');
+  // The page leaves for the provider's sign in.
+  window.dispatchEvent(new Event('pagehide'));
+  assert.equal(browser.assigned.length, 1, 'the page keeps its sign in and goes to the provider itself');
+  assert.equal(stopped, 1, 'the navigation the web view began is cancelled');
+  const authorize = new URL(browser.assigned[0]);
+  assert.equal(authorize.origin, 'https://openrouter.ai');
+
+  location.href = `${authorize.searchParams.get('callback_url')}?code=code-7`;
+  const returned = source(store);
+  assert.equal(returned.web.takeCallback(), 'redirect');
+  assert.equal(location.href, `${ORIGIN}/books`);
+  await until(returned.changes, 'connected');
+  assert.deepEqual(store.read(), { account: 'openrouter', key: 'sk-or-1' });
+});
+
 test('a new sign in clears the key page, and a TensorPass sign out revokes its token with no key page', async () => {
   const browser = installBrowser({ href: `${ORIGIN}/` });
   const calls: string[] = [];
