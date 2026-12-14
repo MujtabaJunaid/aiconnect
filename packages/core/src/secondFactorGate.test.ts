@@ -104,6 +104,23 @@ test('a verified call runs once with the token the site\'s server issued, in Ask
   }
 });
 
+test('a factor card answered with anything but verify or a code fails closed and checks no factor', async () => {
+  for (const answer of ['approve', 'approveKind', false, undefined, 'deny', { code: 123456 }, { pin: '123456' }]) {
+    const { tools, ran } = shop();
+    const site = factorSite('code');
+    const { session } = playedSession([calling(REFUND), says('Not refunded.')]);
+    const { approval, updates } = answering(
+      { mode: 'trust', rules: [{ tool: 'refund_order', effect: 'verify' }], ...site.policy }, [],
+    );
+    approval.ask = async () => answer as unknown as ApprovalAnswer;
+    await runConversation({ session, tools, messages: QUESTION, approval });
+    const shown = JSON.stringify(answer) ?? 'undefined';
+    assert.equal(ran.length, 0, shown);
+    assert.equal(site.checked.length, 0, shown);
+    assert.deepEqual(updates.map((update) => update.status), ['declined'], shown);
+  }
+});
+
 test('a wrong code, a closed passkey prompt, a declined card and a card past its delay run nothing', async () => {
   const cases: { factor: 'passkey' | 'code'; answer: ApprovalAnswer | 'never'; refusal: string }[] = [
     { factor: 'code', answer: { code: '000000' }, refusal: DECLINED },

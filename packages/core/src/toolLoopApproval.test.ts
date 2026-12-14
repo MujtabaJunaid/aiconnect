@@ -117,6 +117,32 @@ test('a declined card runs nothing, and the model reads that the visitor decline
     content: DECLINED });
 });
 
+test('a card answered with anything but approve fails closed: false, undefined or deny run nothing', async () => {
+  // A site that draws its own card, or writes its `ask` in JavaScript, may answer with a value of its own.
+  const answers = [false, null, undefined, '', 'deny', 'reject', 'cancel', 'no', 'Approve', 'verify', { code: '1' }];
+  for (const answer of answers) {
+    const { tools, ran } = bookshop();
+    const { session, requests } = playedSession([calling(ORDER), says('Alright, I did not order it.')]);
+    const { approval, updates } = answering({ mode: 'ask' });
+    approval.ask = async () => answer as unknown as ApprovalAnswer;
+    await runConversation({ session, tools, messages: QUESTION, approval });
+    const shown = JSON.stringify(answer) ?? 'undefined';
+    assert.equal(ran.length, 0, shown);
+    assert.deepEqual(updates, ['o1:declined'], shown);
+    assert.equal(requests[1].messages.at(-1)?.content, DECLINED, shown);
+  }
+});
+
+test('a card approved for the conversation still runs, and approves the tool from then on', async () => {
+  const { tools, ran } = bookshop();
+  const second: ToolCall = { ...ORDER, id: 'o2' };
+  const { session } = playedSession([calling(ORDER), calling(second), says('Ordered twice.')]);
+  const { approval, cards } = answering({ mode: 'ask' }, ['approveKind']);
+  await runConversation({ session, tools, messages: QUESTION, approval });
+  assert.equal(ran.length, 2);
+  assert.equal(cards.length, 1);
+});
+
 const MAX_TIMER_MS = 2_147_483_647;
 const THIRTY_DAYS = 30 * 24 * 60 * 60_000;
 const SIXTY_DAYS = 60 * 24 * 60 * 60_000;
