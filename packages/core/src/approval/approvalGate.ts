@@ -132,6 +132,16 @@ async function answerWithin<T>(
   }
 }
 
+// The answers that approve a card, and those that confirm one at the factor's step. A card that runs a call on the
+// visitor's word fails closed: any other answer, such as `false`, `undefined`, `'deny'` or `'cancel'` from a site that
+// draws its own card or an `ask` written in JavaScript, counts as declined, so only an answer that says yes runs it.
+const APPROVALS: ReadonlySet<unknown> = new Set(['approve', 'approveKind']);
+
+const isCode = (answer: unknown): answer is { code: string } => typeof answer === 'object' && answer !== null
+  && typeof (answer as { code?: unknown }).code === 'string';
+
+const confirmsFactor = (answer: unknown): boolean => answer === 'verify' || isCode(answer);
+
 async function askVisitor(context: GateContext, request: ApprovalRequest): Promise<string | null> {
   const { approval, memory } = context;
   const timeoutMs = approval.policy.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
@@ -140,7 +150,7 @@ async function askVisitor(context: GateContext, request: ApprovalRequest): Promi
     approval.onUpdate?.(request.call, { status: 'expired' }, request.tool);
     return expired(timeoutMs);
   }
-  if (answer === 'decline') {
+  if (!APPROVALS.has(answer)) {
     approval.onUpdate?.(request.call, { status: 'declined' }, request.tool);
     return DECLINED;
   }
@@ -214,11 +224,11 @@ async function verifyVisitor(context: GateContext, call: ToolCall, tool: ToolDef
     approval.onUpdate?.(call, { status: 'expired' }, tool);
     return { refusal: expired(timeoutMs) };
   }
-  if (answer === 'decline') {
+  if (!confirmsFactor(answer)) {
     approval.onUpdate?.(call, { status: 'declined' }, tool);
     return { refusal: DECLINED };
   }
-  const code = typeof answer === 'object' ? answer.code : undefined;
+  const code = isCode(answer) ? answer.code : undefined;
   const checked = await checkFactor(context, verifyAction, { call, tool, code }, deadline);
   if ('declined' in checked) {
     approval.onUpdate?.(call, { status: 'declined', reason: checked.declined }, tool);
