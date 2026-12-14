@@ -68,7 +68,7 @@ function hintsOf(given: ToolAnnotations = {}): ToolAnnotations | undefined {
 }
 
 export class McpToolSource implements ToolSource {
-  private readonly url: URL;
+  private readonly url: URL | string;
   private readonly clientName: string;
   private readonly fetch: McpFetch | undefined;
   private connection: Promise<Connection> | null = null;
@@ -77,7 +77,10 @@ export class McpToolSource implements ToolSource {
   private listedFor = 0;
 
   constructor(url: string | URL, clientName = 'aiconnect', options: McpToolSourceOptions = {}) {
-    this.url = new URL(url, globalThis.location?.href);
+    // A server render has no page address. A relative `url` is kept as given there and fails at the first request,
+    // so a component that makes its source as it renders does not fail the render.
+    const page = globalThis.location?.href;
+    this.url = page || URL.canParse(url) ? new URL(url, page) : url;
     this.clientName = clientName;
     this.fetch = options.fetch;
   }
@@ -93,7 +96,7 @@ export class McpToolSource implements ToolSource {
 
   private async connect(): Promise<Connection> {
     const client = new Client({ name: this.clientName, version: '0.1.0' }, { versionNegotiation: { mode: 'auto' } });
-    await client.connect(new StreamableHTTPClientTransport(this.url, { fetch: this.fetch }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(this.url), { fetch: this.fetch }));
     return { client, hasSession: Boolean(client.transport?.sessionId), running: 0, ended: false };
   }
 

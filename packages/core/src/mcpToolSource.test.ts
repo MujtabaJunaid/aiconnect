@@ -461,3 +461,8 @@ test('a tool the server gave no title and no annotations has neither key', async
   const order = (await source.listTools()).at(-1)!;
   assert.deepEqual(Object.keys(order).toSorted(), ['description', 'inputSchema', 'name']);
 });
+
+test('a relative address is taken without a page, as on a server render, and fails at the first request', async () => {
+  const source = new McpToolSource('/api/mcp');
+  await assert.rejects(source.listTools(), /Invalid URL/);
+});

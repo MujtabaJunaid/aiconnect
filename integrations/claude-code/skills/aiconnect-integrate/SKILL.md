@@ -202,6 +202,7 @@ Read the project's `package.json`. If it depends on `openai`, `@anthropic-ai/sdk
 
 - Put the provider and every component using the hooks in files that start with `'use client'`.
 - `new AiConnect()` built during the server render sends no request and stays in the `checking` state; the provider renders `checking` on the server and in the hydration, then switches to the browser's state. No extra guard is needed.
+- `new McpToolSource('/api/mcp')` at module level runs during the server render too. There it keeps the relative address and sends no request, and the browser builds its own source against the page.
 - Relay `/api/mcp` to the MCP server when it runs on another host, so the browser only talks to the site's origin. `/docs/guides/mcp-tools` shows the relay route.
 
 ## Plain JavaScript and WordPress pages
