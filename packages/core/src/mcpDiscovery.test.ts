@@ -70,6 +70,50 @@ test('a required header whose value still has a variable to fill is passed over'
   assert.equal(server?.headers, undefined);
 });
 
+test('a required header fetch would refuse makes its endpoint unusable, and an optional one is left out', () => {
+  const server = serverOfCard(card([
+    streamable('https://example.com/spaced', { headers: [{ name: 'X Plan', isRequired: true, value: 'free' }] }),
+    streamable('https://example.com/split', { headers: [{ name: 'X-Plan', isRequired: true, value: 'free\r\nX-Evil: 1' }] }),
+    streamable('https://example.com/wide', { headers: [{ name: 'X-Plan', isRequired: true, value: 'fr\u0113e' }] }),
+    streamable('https://example.com/mcp', { headers: [
+      { name: 'X-Plan', isRequired: true, value: 'free' },
+      { name: 'X:Locale', value: 'en' },
+      { name: 'X-Note', value: 'a\u0000b' },
+    ] }),
+  ]), 'https://example.com');
+  assert.equal(server?.endpoint, 'https://example.com/mcp');
+  assert.deepEqual(server?.headers, { 'X-Plan': 'free' });
+  assert.doesNotThrow(() => new Headers(server?.headers));
+});
+
+test('a card may not set a forbidden header such as Cookie, Host, Origin, Proxy-* or Sec-*', () => {
+  const server = serverOfCard(card([
+    streamable('https://example.com/cookie', { headers: [{ name: 'Cookie', isRequired: true, value: 'session=1' }] }),
+    streamable('https://example.com/mcp', { headers: [
+      { name: 'X-Plan', value: 'free' },
+      { name: 'Host', value: 'internal.example.com' },
+      { name: 'Origin', value: 'https://other.example' },
+      { name: 'Proxy-Authorization', value: 'Basic eA==' },
+      { name: 'Sec-Fetch-Site', value: 'same-origin' },
+    ] }),
+  ]), 'https://example.com');
+  assert.equal(server?.endpoint, 'https://example.com/mcp');
+  assert.deepEqual(server?.headers, { 'X-Plan': 'free' });
+});
+
+test('header names match without regard to case, the first wins, and __proto__ is an ordinary name', () => {
+  const server = serverOfCard(card([
+    streamable('https://example.com/mcp', { headers: [
+      { name: 'X-Plan', isRequired: true, value: 'free' },
+      { name: 'x-plan', value: 'pro' },
+      { name: '__proto__', isRequired: true, value: 'kept' },
+    ] }),
+  ]), 'https://example.com');
+  assert.equal(server?.endpoint, 'https://example.com/mcp');
+  assert.deepEqual(Object.entries(server?.headers ?? {}), [['X-Plan', 'free'], ['__proto__', 'kept']]);
+  assert.equal(new Headers(server?.headers).get('x-plan'), 'free');
+});
+
 test('an http endpoint serves a page on http only', () => {
   const remotes = [streamable('http://localhost:4100/mcp')];
   assert.equal(serverOfCard(card(remotes), 'https://example.com'), null);

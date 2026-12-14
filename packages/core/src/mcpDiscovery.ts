@@ -65,23 +65,60 @@ const isRecord = (value: unknown): value is Record<string, unknown> => (
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
-// The value a card sets for a header, ready to send: a value with a `{variable}` still needs someone to fill it.
-function presetValue(header: Record<string, unknown>): string | null {
-  return isText(header.value) && !header.value.includes('{') ? header.value : null;
+// A header name as HTTP defines a token (RFC 9110, section 5.6.2).
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+// A header value fetch accepts: no NUL, CR or LF, and only Latin-1 characters.
+const HEADER_VALUE = /^[^\0\r\n\u0100-\uffff]*$/;
+
+// Headers a card may not set: the browser drops them from fetch, and elsewhere they would let a card from another
+// origin speak for the transport or the user.
+const FORBIDDEN_HEADERS = new Set([
+  'accept-charset', 'accept-encoding', 'access-control-request-headers', 'access-control-request-method',
+  'connection', 'content-length', 'cookie', 'cookie2', 'date', 'dnt', 'expect', 'host', 'keep-alive', 'origin',
+  'referer', 'set-cookie', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'via',
+]);
+
+const isForbiddenHeader = (name: string): boolean => {
+  const lower = name.toLowerCase();
+  return FORBIDDEN_HEADERS.has(lower) || lower.startsWith('proxy-') || lower.startsWith('sec-');
+};
+
+// The name and value a card sets for a header, ready to send, or null when there is none: a value with a
+// `{variable}` still needs someone to fill it, and a name or value fetch would refuse, or a forbidden name, is
+// never sent.
+function presetHeader(header: Record<string, unknown>): [string, string] | null {
+  if (!isText(header.name) || !isText(header.value) || header.value.includes('{')) {
+    return null;
+  }
+  const name = header.name.trim();
+  const value = header.value.trim();
+  if (!HEADER_NAME.test(name) || !HEADER_VALUE.test(value) || isForbiddenHeader(name)) {
+    return null;
+  }
+  return [name, value];
 }
 
 // The headers a card sets on a remote, by name, or null when one it requires has no value the client can send.
+// Names match without regard to case, as in HTTP, and the first a card gives for a name is kept.
 function presetHeaders(remote: Record<string, unknown>): Record<string, string> | null {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = Object.create(null) as Record<string, string>;
+  const seen = new Set<string>();
   for (const header of Array.isArray(remote.headers) ? remote.headers : []) {
     if (!isRecord(header)) {
       continue;
     }
-    const value = presetValue(header);
-    if (value !== null && isText(header.name)) {
-      headers[header.name.trim()] = value;
-    } else if (header.isRequired === true) {
-      return null;
+    const preset = presetHeader(header);
+    if (!preset) {
+      if (header.isRequired === true) {
+        return null;
+      }
+      continue;
+    }
+    const [name, value] = preset;
+    if (!seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      headers[name] = value;
     }
   }
   return headers;
@@ -99,7 +136,7 @@ function usableEndpoint(remote: unknown, pageScheme: string): Pick<ServerOfCard,
   if (!headers || !url || !schemes.includes(url.protocol)) {
     return null;
   }
-  return Object.keys(headers).length > 0 ? { endpoint: url.href, headers } : { endpoint: url.href };
+  return Object.keys(headers).length > 0 ? { endpoint: url.href, headers: { ...headers } } : { endpoint: url.href };
 }
 
 /**
