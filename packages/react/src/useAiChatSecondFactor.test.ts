@@ -1,7 +1,8 @@
 // The second factor and the second person in the hook (U9): a card at the factor's step takes a code, checks it while
 // it shows no buttons, and runs the call with the site's token; a wrong code leaves the call declined with the site's
-// reason; a call handed to a second person keeps its card with the ticket, which the chat follows once rendered, so
-// the card shows the second person's approval with the result, a refusal, the visitor's withdrawal or the expiry.
+// reason; an answer the step did not offer declines the call with no check; a call handed to a second person keeps
+// its card with the ticket, which the chat follows once rendered, so the card shows the second person's approval with
+// the result, a refusal, the visitor's withdrawal or the expiry.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -127,6 +128,28 @@ test('a wrong code leaves the call declined with the site\'s reason, and runs no
   const { approval } = turns()[0].tools[0];
   assert.equal(approval?.status, 'declined');
   assert.equal(approval?.reason, 'That code is not right.');
+  assert.deepEqual(ran, []);
+});
+
+test('an answer the factor\'s step did not offer settles the card declined at once, and checks no factor', async () => {
+  const { tools, ran } = shop();
+  connect(callingSession(REFUND).session);
+  const checked: string[] = [];
+  const site = codeSite();
+  const verifyAction: ApprovalPolicy['verifyAction'] = async (request) => {
+    checked.push(request.call.id);
+    return site.verifyAction!(request);
+  };
+  const policy: ApprovalPolicy = { mode: 'trust', rules: [{ tool: 'refund_order', effect: 'verify' }], factor: 'code',
+    verifyAction };
+  const chat = useAiChat({ system: 'You run a shop.', tools, approval: policy });
+  const sent = chat.send('Refund order 7');
+  await until(() => Boolean(turns().at(-1)?.tools[0]?.decide));
+  turns()[0].tools[0].decide?.('approve');
+  assert.equal(turns()[0].tools[0].approval?.checking, undefined);
+  await sent;
+  assert.equal(turns()[0].tools[0].approval?.status, 'declined');
+  assert.deepEqual(checked, []);
   assert.deepEqual(ran, []);
 });
 

@@ -444,7 +444,8 @@ test('a read only tool runs with no card and no classifier', async () => {
   assert.equal(ran.length, 2);
 });
 
-test('a deny rule refuses the call in Trust, and an ask rule shows a card with no "approve this kind"', async () => {
+test('a deny rule refuses the call in Trust, and an ask rule shows a card with no "approve this kind", which declines '
+  + 'the call when answered anyway', async () => {
   const { tools, ran } = bookshop();
   const denied = playedSession([calling(ORDER), says('This shop does not take orders here.')]);
   const deny = answering({ mode: 'trust', rules: [{ tool: 'place_*', effect: 'deny' }] });
@@ -455,7 +456,8 @@ test('a deny rule refuses the call in Trust, and an ask rule shows a card with n
   await runConversation({ session: asked.session, tools, messages: QUESTION, approval: ask.approval });
   assert.equal(ask.cards[0].reason, 'rule');
   assert.equal(ask.approval.memory?.approvedKinds.size, 0, 'a rule that asks keeps asking');
-  assert.equal(ran.length, 1);
+  assert.equal(asked.requests[1].messages.at(-1)?.content, DECLINED);
+  assert.equal(ran.length, 0);
 });
 
 test('in Auto, the classifier lets a call run or blocks it, and the model reads the reason', async () => {

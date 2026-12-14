@@ -96,6 +96,33 @@ export interface ApprovalUpdate {
 
 export const DEFAULT_APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 
+// The answer a factor's step takes: `verify` for a passkey, and a `{ code }` whose code is text for a typed code.
+function factorAnswer(factor: SecondFactorKind | undefined, answer: unknown): ApprovalAnswer {
+  if (factor === 'passkey') {
+    return answer === 'verify' ? 'verify' : 'decline';
+  }
+  const code = factor === 'code' && typeof answer === 'object' && answer !== null
+    ? (answer as { code?: unknown }).code
+    : undefined;
+  return typeof code === 'string' ? { code } : 'decline';
+}
+
+// The answer a card counts, read fail closed as Hermes reads its approval prompt (`.get(choice, "deny")`): `approve`,
+// `approveKind` on a card that offers it, and at the factor's step the answer its factor expects. A site that draws
+// its own card or writes its `ask` in JavaScript can answer anything, so every other value counts as `decline`:
+// `false`, `undefined`, an empty or unknown text such as `'deny'`, `approveKind` on a card with no such button, and an
+// answer of the other step. A code is read once, so the factor checks the code that was counted.
+export function readApprovalAnswer(card: Pick<ApprovalRequest, 'reason' | 'step' | 'factor'>,
+  answer: unknown): ApprovalAnswer {
+  if (card.step === 'verify') {
+    return factorAnswer(card.factor, answer);
+  }
+  if (answer === 'approve') {
+    return 'approve';
+  }
+  return answer === 'approveKind' && card.reason === 'mode' ? 'approveKind' : 'decline';
+}
+
 const MODES: readonly string[] = ['ask', 'auto', 'trust'];
 const SINGLE_EFFECTS: readonly unknown[] = ['allow', 'ask', 'deny', 'verify', 'cosign'];
 

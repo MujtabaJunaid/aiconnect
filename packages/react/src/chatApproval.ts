@@ -7,7 +7,7 @@ import type {
   ApprovalAnswer, ApprovalMemory, ApprovalRequest, ApprovalSetting, ApprovalStatus, ChatGuard, ConversationApproval,
   CosignTicket, SecondFactorKind, ToolCall, ToolDefinition,
 } from '@tensorpass/aiconnect';
-import { approvalPolicyOf } from '@tensorpass/aiconnect';
+import { approvalPolicyOf, readApprovalAnswer } from '@tensorpass/aiconnect';
 import type { ChatTurn, ToolActivity } from './useAiChat.ts';
 
 // What the interface shows of a call's approval.
@@ -70,12 +70,13 @@ function pendingCard(request: ApprovalRequest, decide: (answer: ApprovalAnswer) 
   });
 }
 
-// The answer of a card at the factor's step leaves the card checking, without its buttons, while the site checks the
-// factor; any other answer settles the card at once.
+// The answer of a card at the factor's step that confirms its factor leaves the card checking, without its buttons,
+// while the site checks the factor. Any other answer settles the card at once, and the gate counts an answer the card
+// did not offer as declined, as readApprovalAnswer reads it here.
 function answerOf(request: ApprovalRequest, resolve: (answer: ApprovalAnswer) => void, updateTurn: UpdateTurn,
   visible: boolean) {
   return (answer: ApprovalAnswer) => {
-    if (request.step === 'verify' && answer !== 'decline') {
+    if (request.step === 'verify' && readApprovalAnswer(request, answer) !== 'decline') {
       updateTurn((turn) => withActivity(turn, request.call, (activity) => ({
         ...activity, approval: { ...activity.approval!, checking: true }, decide: undefined,
       }), visible));

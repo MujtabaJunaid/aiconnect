@@ -6,7 +6,7 @@
 
 export {
   APPROVAL_INSTRUCTIONS, APPROVAL_TOKEN_META, approvalPolicyOf, CONFIRMED_ACTIONS, createApprovalMemory,
-  decideApproval, DEFAULT_APPROVAL_TIMEOUT_MS, DEFAULT_COSIGN_TIMEOUT_MS,
+  decideApproval, DEFAULT_APPROVAL_TIMEOUT_MS, DEFAULT_COSIGN_TIMEOUT_MS, readApprovalAnswer,
 } from './approval/index.ts';
 export type {
   ApprovalAnswer, ApprovalDecision, ApprovalEffect, ApprovalMemory, ApprovalMode, ApprovalPolicy, ApprovalRequest,
