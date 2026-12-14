@@ -119,18 +119,16 @@ export function cardEntriesOf(catalog: unknown): CatalogCardEntry[] {
   });
 }
 
-// The JSON document at `url`, or null when it cannot be read: a failed request, a status other than 200, a
-// document too large or not JSON. A stopped discovery rejects.
 // The text of an answer, or null when it holds more than MAX_DOCUMENT_CHARACTERS. An answer whose declared length
-// is already too large is not read at all, and one that grows past the limit is cancelled there.
+// is already too large is not read at all, and one that grows past the limit is cancelled there. An answer with no
+// body has an empty text.
 async function textWithin(response: Response): Promise<string | null> {
   if (Number(response.headers.get('content-length')) > MAX_DOCUMENT_BYTES) {
     await response.body?.cancel().catch(() => {});
     return null;
   }
   if (!response.body) {
-    const text = await response.text();
-    return text.length > MAX_DOCUMENT_CHARACTERS ? null : text;
+    return '';
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -149,6 +147,8 @@ async function textWithin(response: Response): Promise<string | null> {
   }
 }
 
+// The JSON document at `url`, or null when it cannot be read: a failed request, a status other than 200, a
+// document too large or not JSON. A stopped discovery rejects.
 async function readDocument(url: string, accept: string, { fetch, signal }: McpDiscoveryOptions): Promise<unknown> {
   const send = fetch ?? globalThis.fetch.bind(globalThis);
   let text: string;
