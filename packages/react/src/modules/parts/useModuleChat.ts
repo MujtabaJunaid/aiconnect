@@ -129,20 +129,6 @@ function useCarriedDraft(): string {
   return draft;
 }
 
-// Starts the conversation again when the web account that answered it signs out, by the visitor or because
-// its credential stopped opening the account: its answers and errors belong to that account.
-function useResetOnSignOut(reset: () => void) {
-  const { client } = useAiConnect();
-  const previous = useRef<ConnectionState>(client.state);
-  useEffect(() => client.subscribe((next) => {
-    const before = previous.current;
-    previous.current = next;
-    if (before.status === 'connected' && before.account && next.status !== 'connected') {
-      reset();
-    }
-  }), [client, reset]);
-}
-
 export function useModuleChat({ system, tools, mcp, guards, toolImages, approval, variant }: ModuleChatOptions) {
   const toolSource = useMemo(() => tools ?? (mcp ? mcpTools(mcp) : undefined), [tools, mcp]);
   const keptAs = useConversationKey(variant, system);
@@ -155,7 +141,6 @@ export function useModuleChat({ system, tools, mcp, guards, toolImages, approval
     resetChat();
     forget();
   }, [resetChat, forget]);
-  useResetOnSignOut(reset);
 
   // Try again. A turn that failed before any of its tools ran is asked again in its place through `ask`, which
   // connects the site first when the visitor's AI left the page; the chat continues a turn whose tools ran.
