@@ -131,13 +131,18 @@ function unconnectedPage(status: 'disconnected' | 'noWallet',
   connect(session, link);
   const { client } = cells.context as { client: AiConnect & { state: ConnectionState } };
   const connected = client.state;
-  let follow: (state: ConnectionState) => void = () => undefined;
+  const listeners = new Set<(state: ConnectionState) => void>();
   client.state = { status };
-  Object.assign(client, { settledState: async () => client.state, subscribe: (listener: typeof follow) => {
-    follow = listener;
-    return () => undefined;
-  } });
-  return { connected, tell: (state: ConnectionState) => follow(client.state = state) };
+  const subscribe = (listener: (state: ConnectionState) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  Object.assign(client, { settledState: async () => client.state, subscribe });
+  const tell = (state: ConnectionState) => {
+    client.state = state;
+    listeners.forEach((listener) => listener(state));
+  };
+  return { connected, tell };
 }
 
 for (const status of ['noWallet', 'disconnected'] as const) {
@@ -228,6 +233,75 @@ test('a conversation another account answered is forgotten in place of reaching 
   useRenderedChat(options);
   await settle();
   assert.equal((JSON.parse(tab.get(SHOP)!) as { account: string }).account, 'openrouter');
+});
+
+// The questions a request asks, in order.
+const questionsOf = (request: ChatRequest) => request.messages.flatMap(({ role, content }) => (
+  role === 'user' ? [content] : []));
+
+// A page connected through an OpenRouter account, whose visitor asked one question, and the TensorPass account the
+// visitor connects next, with the requests each account received. `render` renders the chat again, as React does.
+async function askedOnOpenRouter(t: { after: (cleanup: () => void) => void }, render: typeof useRenderedChat) {
+  const tab = openTab(t);
+  const { connected, tell } = unconnectedPage('noWallet');
+  const openRouter = bookSession('Try Piranesi.');
+  const tensorPass = bookSession('Try Circe.');
+  render(options);
+  await settle();
+  tell({ ...connected, session: openRouter.session, account: 'openrouter' });
+  render(options);
+  await settle();
+  await render(options).send('Which book for my sister?');
+  render(options);
+  await settle();
+  assert.equal((JSON.parse(tab.get(SHOP)!) as { account: string }).account, 'openrouter');
+  const signInToTensorPass = () => tell({ ...connected, session: tensorPass.session, account: 'tensorpass' });
+  return { tab, tell, openRouter, tensorPass, signInToTensorPass };
+}
+
+test('a visitor who signs out and signs in to another account sends that account none of the conversation',
+  async (t) => {
+    const { tab, tell, tensorPass, signInToTensorPass } = await askedOnOpenRouter(t, useRenderedChat);
+    tell({ status: 'noWallet' });
+    useRenderedChat(options);
+    await settle();
+    signInToTensorPass();
+    useRenderedChat(options);
+    await settle();
+    assert.deepEqual(cells.values[turnsCell], []);
+    await useRenderedChat(options).send('A book?');
+    assert.deepEqual(questionsOf(tensorPass.requests[0]), ['A book?']);
+    useRenderedChat(options);
+    await settle();
+    const kept = JSON.parse(tab.get(SHOP)!) as { account: string; turns: ChatTurn[] };
+    assert.equal(kept.account, 'tensorpass');
+    assert.deepEqual(kept.turns.map(({ question }) => question), ['A book?']);
+  });
+
+test('an account that takes over from another, as a sign in in another tab does, gets none of the conversation',
+  async (t) => {
+    const { tab, tensorPass, signInToTensorPass } = await askedOnOpenRouter(t, useRenderedChat);
+    signInToTensorPass();
+    useRenderedChat(options);
+    await settle();
+    assert.deepEqual(cells.values[turnsCell], []);
+    await useRenderedChat(options).send('A book?');
+    assert.deepEqual(questionsOf(tensorPass.requests[0]), ['A book?']);
+    useRenderedChat(options);
+    await settle();
+    const kept = JSON.parse(tab.get(SHOP)!) as { account: string; turns: ChatTurn[] };
+    assert.equal(kept.account, 'tensorpass');
+    assert.deepEqual(kept.turns.map(({ question }) => question), ['A book?']);
+  });
+
+test('the account that answered, connecting the page again, keeps the conversation', async (t) => {
+  const { openRouter, tell } = await askedOnOpenRouter(t, useRenderedChat);
+  tell({ status: 'connected', providerName: 'OpenRouter', model: 'm', session: openRouter.session,
+    reads: { image: false, pdf: false }, account: 'openrouter' });
+  useRenderedChat(options);
+  await settle();
+  await useRenderedChat(options).send('And for my brother?');
+  assert.deepEqual(questionsOf(openRouter.requests[1]), ['Which book for my sister?', 'And for my brother?']);
 });
 
 for (const status of ['noWallet', 'disconnected'] as const) {

@@ -21,7 +21,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject, SetStateAction } from 'react';
 import { createApprovalMemory, createChatGuard } from '@tensorpass/aiconnect';
 import type {
-  ApprovalAnswer, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, GuardPolicy, ToolCall, ToolSource,
+  ApprovalAnswer, ApprovalMemory, ApprovalSetting, ChatGuard, ChatMessage, ConnectionState, GuardPolicy, ToolCall,
+  ToolSource, WebAccountId,
 } from '@tensorpass/aiconnect';
 import { UNKNOWN_READS } from '@tensorpass/aiconnect/attachments';
 import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
@@ -243,6 +244,32 @@ function useTakeBacks(chat: ChatState, system: string, forget: () => void) {
   return { reset, dropFailedTurn };
 }
 
+// The account that answers the page: a web account, null for the wallet, or undefined while none answers it.
+const answeringAccount = (state: ConnectionState): WebAccountId | null | undefined => (
+  state.status === 'connected' ? state.account ?? null : undefined);
+
+// Starts the conversation again once the account that answered it is gone, since its questions, its answers and what
+// the tools returned belong to that account: the web account signed out, by the visitor or because its credential
+// stopped opening the account, or another account answers the page, as after a sign in here or in another tab of the
+// site, which takes over the page with no state between. The conversation the page took back is not lost: an account
+// that connects the page first, or connects it again, as a wallet unlocked again does, keeps it.
+function useResetOnAccountChange(reset: () => void) {
+  const { client } = useAiConnect();
+  const answeredBy = useRef(answeringAccount(client.state));
+  useEffect(() => client.subscribe((next) => {
+    const before = answeredBy.current;
+    const now = answeringAccount(next);
+    if (now !== undefined) {
+      answeredBy.current = now;
+    } else if (before) {
+      answeredBy.current = undefined;
+    }
+    if (before !== undefined && before !== answeredBy.current) {
+      reset();
+    }
+  }), [client, reset]);
+}
+
 // The chat, with its conversation kept under `key` (useKeptConversation.ts), or under none when it is null. The
 // modules give a key of their own form, and their Try again continues a turn whose tools ran before its answer failed
 // with `continueTurn`, which `useAiChat` leaves out.
@@ -262,6 +289,7 @@ export function useChatKeptUnder(options: UseAiChatOptions, key: string | null) 
   useResumedCalls(restored, chat, contextOf, left);
   useCosignWatch(turns, setTurns, options.approval);
   const { reset, dropFailedTurn } = useTakeBacks(chat, system, forget);
+  useResetOnAccountChange(reset);
 
   const aiChat = {
     turns, send, stop, reset, dropFailedTurn, busy, error: chat.failure?.text ?? null,
